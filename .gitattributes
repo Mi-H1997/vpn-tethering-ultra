@@ -1,0 +1,2 @@
+# скрипты модуля идут в /system/bin/sh: CRLF из клона на Windows ломает их («word unexpected»)
+*.sh text eol=lf
