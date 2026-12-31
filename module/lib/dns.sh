@@ -490,6 +490,9 @@ dnsproxy_start() {
         fbl="$fbl $u"
     done
     for u in $DNS_BOOTSTRAP $DNS_BOOTSTRAP_ENC; do args="$args -b $u"; done
+    # через VPN IPv6 раздачи закрыт (setup_vpn_rules: ip6tables FORWARD DROP) — AAAA клиентам только мешают: браузер
+    # сначала стучится по IPv6 в стену и ждёт, а Windows с адресом IPv6 от точки ходит туда первым
+    case "$tag" in vpn-*) args="$args --ipv6-disabled" ;; esac
 
     : > "$DNSPROXY_LOG"
 
@@ -846,6 +849,21 @@ dns_vpn_cnt_off() {
     DNS_VPN_CNT_SIG=""
     return 0
 }
+# DNS VPN в режиме fake-IP раздаёт адреса класса E (240.0.0.0/4): у Windows они «недоступны» (ERR_ADDRESS_UNREACHABLE),
+# хотя DNS отвечает — счётчики ниже этого не видят. 31.12 Incy, Nothing A065: 198.18.0.2 отдавал ноутбуку 253.x и 244.x.
+# Проверка — раз на туннель и DNS: один запрос A от root (он идёт в туннель тем же DNS); класс E — раздача на DoH через
+# туннель, как у молчащего DNS. Fake-IP из 198.18.0.0/15 Windows принимает — его оставляем
+dns_vpn_fake_e() {
+    local a
+    [ -n "$TGWS_BIN" ] && root_routed_via_tun || return 0
+    a=$($TIMEOUT_CMD "$TGWS_BIN" dnsq -to "$1" -name www.google.com -timeout 2s 2>/dev/null | awk -F. '$1 >= 240 && $1 <= 255 { print; exit }')
+    [ -n "$a" ] || return 0
+    log "WARNING: DNS VPN $1 отдаёт фиктивные адреса класса E (www.google.com -> $a): Windows и часть устройств их не принимают — раздача на DoH через туннель ($DNS_VPN_UPSTREAMS)"
+    DNS_VPN_DEAD="$1"
+    dns_vpn_cnt_off
+    apply_dns_mode vpn "$(get_vpn_dns)" $DNS_STATE_IFACES
+}
+
 dns_vpn_guard() {
     local dns4 sig cnt req rep now
     [ "$DNS_STATE_MODE" = vpn ] && [ "$DNS_VPN" = dnat ] && [ -n "$DNSPROXY_BIN" ] && \
@@ -865,6 +883,7 @@ dns_vpn_guard() {
         $iptables -t mangle -I FORWARD 1 -j "$CHAIN_DNS_CNT" 2>/dev/null || return 0
         DNS_VPN_CNT_SIG="$sig"
         DNS_VPN_CNT_REQ=0; DNS_VPN_CNT_REP=0; DNS_VPN_CNT_TS=$now
+        dns_vpn_fake_e "$dns4"
         return 0
     fi
     cnt=$($iptables -t mangle -L "$CHAIN_DNS_CNT" -nvx 2>/dev/null | awk '$3=="RETURN"{printf "%s ", $1}')

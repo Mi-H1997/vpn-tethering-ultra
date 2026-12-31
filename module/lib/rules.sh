@@ -279,7 +279,16 @@ verify_active_rules() {
     for iface in $LAST_TETHER_IFACES; do
         case "$rules" in
             *"iif $iface lookup $LAST_TUN_INDEX"*|*"iif $iface lookup $TUN_NAME"*) ;;
-            *) log "WARNING: WATCHDOG: ip rule iif $iface -> $LAST_TUN_INDEX пропало"; return 1 ;;
+            *)
+                # Правило сняли снаружи, а таблица туннеля жива — хватит вернуть одно правило. Полная пересборка
+                # сбрасывала conntrack раздачи: 31.12 (Incy, Nothing A065) — по паре раз за минуту, у ПК обрывы всех
+                # соединений, а ретранслятор раздачи не успевал досчитать до своих 8 с
+                if $ip route show table "$LAST_TUN_INDEX" 2>/dev/null | grep -q . && \
+                   $ip rule add iif "$iface" lookup "$LAST_TUN_INDEX" pref 3000 2>/dev/null; then
+                    log "WARNING: WATCHDOG: ip rule iif $iface -> $LAST_TUN_INDEX пропало — вернул"
+                    continue
+                fi
+                log "WARNING: WATCHDOG: ip rule iif $iface -> $LAST_TUN_INDEX пропало"; return 1 ;;
         esac
     done
 

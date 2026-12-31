@@ -42,7 +42,9 @@ handle_change() {
     IP_RULE_CACHE=$($ip rule show 2>/dev/null)
 
     # свой VPN включили при работающем VPN-приложении — туннель раздачи теперь он (и обратно: выключили — ссылки нет)
-    if [ "$LAST_VPN_ACTIVE" = "false" ] || { ! myvpn_is_tun && myvpn_on; } || ! $ip link show "$TUN_NAME" >/dev/null 2>&1; then
+    # и обратно: свой VPN включён, но tun77 без адреса — может, VPN-приложение уже работает (detect_tun_name)
+    if [ "$LAST_VPN_ACTIVE" = "false" ] || { ! myvpn_is_tun && myvpn_on; } || { myvpn_is_tun && ! vpn_up_now; } || \
+       ! $ip link show "$TUN_NAME" >/dev/null 2>&1; then
         local new_tun=$(detect_tun_name)
         [ "$new_tun" != "$TUN_NAME" ] && { log "TUN: $TUN_NAME → $new_tun"; TUN_NAME="$new_tun"; ORIGINAL_TUN_MTU=""; }
     fi

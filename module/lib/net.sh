@@ -99,13 +99,14 @@ _parse_ip6_safe() {
 detect_tun_name() {
     local iface default_iface=""
 
-    # свой VPN модуля (lib/myvpn.sh) — раньше VPN-приложений: телефон идёт через него
-    myvpn_on && { echo "$MYVPN_TUN"; return 0; }
+    # свой VPN модуля (lib/myvpn.sh) поднят — раньше VPN-приложений: телефон идёт через него
+    $ip addr show "$MYVPN_TUN" 2>/dev/null | grep -q "inet " && { echo "$MYVPN_TUN"; return 0; }
 
     default_iface=$($ip route get 8.8.8.8 2>/dev/null | \
         awk '{for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')
     
     case "$default_iface" in
+        "$MYVPN_TUN") ;;
         tun*|wg*|awg*|vpn*)
             if $ip addr show "$default_iface" 2>/dev/null | grep -q "inet "; then
                 echo "$default_iface"
@@ -115,12 +116,18 @@ detect_tun_name() {
     esac
     
     for iface in $($ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | grep -E '^(tun|wg|awg|vpn)'); do
+        [ "$iface" = "$MYVPN_TUN" ] && continue
         if $ip addr show "$iface" 2>/dev/null | grep -q "inet "; then
             echo "$iface"
             return 0
         fi
     done
     
+    # Свой VPN включён, но ещё не поднят (ядро стартует, сервер молчит), а VPN-приложения нет — раздача ждёт его, а не
+    # уходит мимо. Раньше это стояло первым, и при работающем Incy (31.12, Nothing A065: свой VPN включён в приложении,
+    # ядро не поднялось) раздача шла в несуществующий tun77: «mode=vpn, vpn_up=0», клиентов держал kill-switch
+    myvpn_on && { echo "$MYVPN_TUN"; return 0; }
+
     for iface in $($ip -o addr show 2>/dev/null | awk '/inet / {print $2}' | sort -u); do
         iface="${iface%%@*}"
         iface="${iface%%:*}"

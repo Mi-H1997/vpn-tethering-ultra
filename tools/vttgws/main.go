@@ -13,6 +13,7 @@
 //	vttgws probe [-front 149.154.167.220] [-dc 2,4]   — req_pq_multi через фронтенд, 0 = ответил каждый ДЦ
 //	vttgws mtp   -to 149.154.167.51:443               — то же напрямую к адресу (проверка стенда через REDIRECT)
 //	vttgws relay -listen 0.0.0.0:18091 -dev tun0      — раздача через VPN, который режет чужие соединения (relay.go)
+//	vttgws dnsq  -to 198.18.0.2 -name ya.ru           — адреса A от DNS-сервера, по строке (dnsq.go)
 //
 // TLS без проверки сертификата: содержимое и так шифрует MTProto, а сервер приложение проверяет само (RSA, DH);
 // проверка мешала бы только там, где HTTPS-фильтр (AdGuard) подменяет сертификат.
@@ -76,14 +77,15 @@ var (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp|relay [flags]")
+		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp|relay|dnsq [flags]")
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
 	listen := fs.String("listen", "0.0.0.0:18090", "адрес для REDIRECT")
 	fs.StringVar(&front, "front", front, "адрес веб-фронтенда Telegram")
 	dcs := fs.String("dc", "2,4", "probe: какие ДЦ проверить")
-	to := fs.String("to", "", "mtp: адрес:порт")
+	to := fs.String("to", "", "mtp: адрес:порт; dnsq: DNS-сервер")
+	qname := fs.String("name", "www.google.com", "dnsq: имя")
 	dev := fs.String("dev", "", "relay: интерфейс VPN (без -mark — SO_BINDTODEVICE)")
 	mark := fs.String("mark", "", "relay: метка сети VPN (SO_MARK), как у netd")
 	timeout := fs.Duration("timeout", 8*time.Second, "probe/mtp: тайм-аут")
@@ -123,6 +125,15 @@ func main() {
 		if !ok {
 			os.Exit(1)
 		}
+	case "dnsq":
+		ips, err := dnsQuery(*to, *qname, *timeout)
+		if err != nil {
+			fmt.Printf("FAIL %v\n", err)
+			os.Exit(1)
+		}
+		for _, ip := range ips {
+			fmt.Println(ip)
+		}
 	case "mtp":
 		t0 := time.Now()
 		c, err := net.DialTimeout("tcp", *to, *timeout)
@@ -136,7 +147,7 @@ func main() {
 		}
 		fmt.Printf("%s OK %d ms\n", *to, time.Since(t0).Milliseconds())
 	default:
-		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp|relay [flags]")
+		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp|relay|dnsq [flags]")
 		os.Exit(2)
 	}
 }
