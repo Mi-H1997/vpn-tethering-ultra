@@ -219,7 +219,7 @@ has_private_ip4() {
         grep -qE 'inet (10|172\.1[6-9]|172\.2[0-9]|172\.3[01]|192\.168)\.'
 }
 
-# Сети нет: WAN пропал или ещё не появлялся после старта (WARP, Opera)
+# Сети нет: WAN пропал или ещё не появлялся после старта (WARP, Firefox VPN)
 wan_gone() { [ "$WAN_DOWN_LOGGED" = "1" ] || [ -z "$LAST_WAN_IFACE" ]; }
 
 get_wan_iface() {
@@ -773,12 +773,15 @@ apply_rps_xps() {
 # Без --interface: AdGuard уводит root-трафик на свой локальный прокси, привязанный к
 # rmnet сокет туда не доходит, и все запросы молчали (07.11). VPN поднят — не зовём
 EXIT_FILE="/data/local/tmp/vpn_tether_exit"
-wan_exit_probe() {
+WAN_EXIT_TRY=0; WAN_EXIT_LAST=""   # повторов проверки после смены сети (wan_exit_retry); начало последней
+wan_exit_probe() {   # [retry]
+    [ "$1" = retry ] || WAN_EXIT_TRY=0
+    WAN_EXIT_LAST=$(date +%s)
     [ -n "$CURL_BIN" ] && [ -n "$LAST_WAN_IFACE" ] || return 0
     # при поднятом VPN запросы ушли бы мимо него и показали бы адрес оператора
     vpn_up_now && return 0
     local w="$LAST_WAN_IFACE" via="" ts
-    # Google в WARP или Opera — проверка ушла бы в туннель и волну на адресе оператора не увидела
+    # Google в WARP или Firefox VPN — проверка ушла бы в туннель и волну на адресе оператора не увидела
     [ "$WARP_ENABLE" = 1 ] && [ "$WARP_GOOGLE" = 1 ] && [ "$WARP_PHONE" = 1 ] && [ "$WARP_STATE" = up ] && via=warp
     [ "$OPERA_ENABLE" = 1 ] && [ "$OPERA_GOOGLE" = 1 ] && [ "$OPERA_PHONE" = 1 ] && [ "$OPERA_STATE" = on ] && via=opera
     ts=$(date +%s)
@@ -807,4 +810,22 @@ wan_exit_probe() {
         fi
         rm -f "$f" "$f.t" "$f.g" "$f.h"
     ) </dev/null >/dev/null 2>&1 &
+}
+
+# Повтор проверки выхода: первая — через 4 с после смены сети, а связь и DNS бывают ещё не готовы (20.12 после перезапуска
+# демона: в WebUI «адрес не узнан» и «Google не отвечает» висели до следующей смены сети, хотя 1.1.1.1 отвечал за 0,3 с).
+# Итог неполный (нет адреса или Google 000) — ещё раз через 1, 3 и 10 мин; дальше — до смены сети. Волна (Google молчит,
+# адрес есть) так тоже перепроверится три раза: метка волны снимается, если Google ответил. На старте демона смены сети нет
+# (net_diff), и проверка не шла вовсе — 20.12 файл был от 19.12 17:05, перезапуски его не трогали: первый круг — сама проверка
+wan_exit_retry() {
+    local now d ts w ip loc g h
+    [ -n "$WAN_EXIT_LAST" ] || { wan_exit_probe; return 0; }
+    [ "$WAN_EXIT_TRY" -lt 3 ] || return 0
+    case $WAN_EXIT_TRY in 0) d=60 ;; 1) d=180 ;; *) d=600 ;; esac
+    now=$(date +%s)
+    [ $((now - WAN_EXIT_LAST)) -ge $d ] || return 0
+    IFS='|' read -r ts w ip loc g h < "$EXIT_FILE" 2>/dev/null
+    [ -n "$ip" ] && [ -n "$g" ] && [ "$g" != 000 ] && { WAN_EXIT_TRY=3; return 0; }
+    WAN_EXIT_TRY=$((WAN_EXIT_TRY + 1))
+    wan_exit_probe retry
 }

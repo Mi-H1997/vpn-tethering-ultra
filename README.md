@@ -2,8 +2,8 @@
 
 # VPN Tethering Ultra
 
-**Раздача Wi-Fi и USB через VPN телефона или напрямую — с защитой от утечек,
-зашифрованным DNS и обходом блокировок.**
+**Раздайте с телефона интернет, в котором всё открывается: через VPN телефона
+или напрямую, с обходом блокировок и шифрованным DNS.**
 
 Модуль для KernelSU, Magisk и APatch.
 
@@ -20,6 +20,7 @@
 [Чат](https://t.me/+0PwX1WxG4wYxYTky) ·
 [4PDA](https://4pda.to/forum/index.php?showtopic=1097835) ·
 [Все настройки](docs/settings.md) ·
+[Что внутри](docs/binaries.md) ·
 [История изменений](CHANGELOG.md) ·
 [English](#english)
 
@@ -27,18 +28,48 @@
 
 ---
 
-Модуль `vpn-to-hotspot-usb` раздаёт интернет телефона по Wi-Fi-точке и USB-модему так, чтобы
-подключённые устройства выходили в сеть **через VPN-клиент телефона** или **напрямую через
-оператора** — по выбору, одной кнопкой. Если VPN отключился, трафик раздачи не уходит мимо него.
-В режиме «напрямую» DNS шифруется (DoH), а сайты, заблокированные через DPI, открываются
-с помощью zapret2/nfqws2 (прежний nfqws — запасной). Всё настраивается в WebUI, без правки файлов.
+Модуль превращает телефон с root в точку доступа, через которую интернет работает так же, как на самом телефоне, —
+через VPN или напрямую, но с шифрованным DNS и обходом блокировок. Переключение одной кнопкой, настройка в WebUI,
+на ноутбук и телевизор ничего ставить не нужно.
+
+## Зачем это нужно
+
+**VPN на телефоне не защищает раздачу.** Android пускает устройства точки доступа мимо VPN: на телефоне сайт открывается,
+а на ноутбуке, который сидит через этот телефон, — нет, и настоящий адрес виден всем. Модуль заводит раздачу в VPN телефона,
+а пока VPN переподключается или сбоит, мимо него она не идёт. Отключился VPN совсем — раздача перейдёт на «напрямую» или, если включить
+«Пауза раздачи без VPN», будет ждать его.
+
+**Держать VPN включённым постоянно неудобно.** Банки и Госуслуги ругаются, российские сайты открываются через заграницу и тормозят.
+При этом большую часть закрытых сайтов оператор узнаёт только по имени в начале соединения. Такие сайты модуль открывает без
+VPN: сбивает распознавание, а сами данные идут напрямую, без крюка через чужой сервер.
+
+**Но одного обхода мало.** Telegram, часть сервисов Meta и отдельные сайты закрыты по адресу, и там обход почти не помогает. ChatGPT и Gemini не пускают сами,
+по стране. DNS оператора подменяет ответы. YouTube то открывается, то замирает посреди ролика. У каждой беды своё лекарство, поэтому в модуле
+их несколько, и каждое включается отдельно:
+
+| Что мешает | Чем помогает модуль |
+|---|---|
+| Раздача идёт мимо VPN | Раздача через VPN телефона, kill-switch при сбое, по желанию — пауза без VPN |
+| Сайт закрыт по имени (DPI) | Обход на nfqws2, своя стратегия для каждой сети |
+| Сайт или приложение закрыты по адресу | Встроенный WARP, без отдельного VPN-приложения; запасной — Firefox VPN |
+| Сервис не пускает из вашей страны | Гео-DoH для нужных имён, страна выхода WARP, свой сервер внутри WARP |
+| Оператор подменяет DNS | Шифрованный DNS (DoH) для телефона и раздачи |
+| YouTube и загрузки Google Play замирают | Повтор зависших соединений и приёмы под конкретные серверы |
+| Оператор замечает раздачу | TTL раздачи — как у телефона |
+
+**Почему не набор из пяти модулей.** Обходчик, DNS, WARP и «фикс TTL» правят одни и те же правила сети и ломают друг друга. Здесь они знают
+друг о друге: DNS не дёргается, когда пропала вся сеть, WARP не бракует конфиг в метро, а обход не лезет в трафик VPN.
+
+**Чего модуль не обещает.** Это не невидимость и не анонимность. Обход работает не у каждого оператора и не каждый день: фильтры меняются, и стратегию иногда
+приходится подбирать заново. При белых списках напрямую открывается только то, что разрешил оператор. Приёмы проверяются замерами на живых сетях
+(YOTA, МТС, Дом.ру, Сибирские сети), и удачные, и неудачные лежат в [`CHANGELOG.md`](CHANGELOG.md) и [`measurements/`](measurements/).
 
 ## Скриншоты
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-dark.png"><img src="docs/screenshots/home-light.png" width="19%" alt="Главная: путь трафика, режим раздачи и основные выключатели"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/bypass-dark.png"><img src="docs/screenshots/bypass-light.png" width="19%" alt="Обход: стратегия для каждой сети и подсказка про подбор"></picture>
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/warp-dark.png"><img src="docs/screenshots/warp-light.png" width="19%" alt="Выходы: WARP и Opera, для кого и что через них идёт"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/warp-dark.png"><img src="docs/screenshots/warp-light.png" width="19%" alt="Выходы: WARP и запасной, для кого и что через них идёт"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/net-dark.png"><img src="docs/screenshots/net-light.png" width="19%" alt="DNS: сервер DoH, открывает ли он ИИ-сервисы, DNS для телефона и раздачи"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/tools-dark.png"><img src="docs/screenshots/tools-light.png" width="19%" alt="Сервис: переподключение сети, проверка оператора и сайтов"></picture>
 </p>
@@ -46,52 +77,48 @@
 
 ## Возможности
 
-- **Раздача через VPN или напрямую.** Клиенты Wi-Fi-точки и USB-модема выходят в интернет
-  через туннель VPN-клиента телефона (NAT в `tun*`) или напрямую. Переключение — кнопкой
-  Action или из WebUI; после перезагрузки включён режим VPN.
-- **Защита от утечек.** Kill-switch по принципу fail-closed: если правила VPN не встали или
-  их снесла система, трафик клиентов отбрасывается, а не уходит с реальным IP. Сторож правил
-  восстанавливает их, аппаратный и BPF tethering offload отключается, при смене режима
-  сбрасываются только соединения раздачи.
-- **Зашифрованный DNS.** В режиме «напрямую» DNS клиентов и самого телефона идёт через
-  dnsproxy по DoH — без подмены ответов оператором и с доступом к сервисам с гео-блокировкой
-  (ChatGPT, Gemini, Claude и т. п.): их имена — через гео-DoH (по списку), остальное — через основной.
-  Проверка здоровья, цепочка запасных серверов, адреса Instagram, Facebook и WhatsApp «как из Европы» (ECS).
-  Когда пропадает вся сеть, DNS не уходит на оператора — ждёт её возврата. При VPN DNS раздачи —
-  DNS VPN-клиента или «как без VPN» (тот же DoH, но через туннель): после выключения VPN
-  сервисы с блокировкой по стране открываются сразу.
-- **Обход блокировок (zapret2/nfqws2)** для трафика мимо VPN — раздачи напрямую и приложений
-  телефона. 73 стратегии: своя по умолчанию (`vt_soft_crck_v6`), несколько лучших — в подборе,
-  остальные — в запасе и для ручного выбора. Своя стратегия для каждой сети, подбор в WebUI
-  (~6 мин), сторож, который замечает сломавшуюся стратегию (сам меняет — по переключателю «Автоподбор»),
-  отдельные стратегии для отдельных сайтов (ночная проверка сайтов). Банки и Госуслуги
-  обход не трогает никогда, а отдельные приложения телефона можно целиком пустить мимо обхода.
-- **WARP без VPN-клиента.** Для того, что обход не открывает (Telegram, сайты с блокировкой
-  по IP или по стране), — свой туннель WARP в режиме «напрямую»: AmneziaWG или MASQUE (как
-  приложение 1.1.1.1, HTTP/3 к Cloudflare; usque, только arm64 — аккаунт модуль создаёт сам, порт
-  подбирает сам). Через него идут только выбранные группы: Telegram (клиенты на телефоне — целиком),
-  по желанию Google, свои домены и приложения телефона; для телефона и для раздачи — отдельными
-  переключателями. Или **весь трафик**, как у VPN, с исключениями (банки, Госуслуги). Конфиги
-  создаются прямо с телефона или импортируются из AmneziaVPN; перестал отвечать — модуль переходит
-  на следующий (пропавшая сеть, например в метро, сбоем конфига не считается).
-  **Свой сервер после WARP:** свой VPN-сервер (AmneziaWG) поднимается внутри WARP — выход в нужной
-  стране, а оператор видит только Cloudflare. Если оператор отбивает весь TCP или включил белые
-  списки, а WARP проходит, модуль сам ведёт через него всё, пока напрямую снова не заработает.
-- **Запасной выход через прокси Opera** — рядом с WARP: сайты, Telegram, Google, приложения или весь
-  TCP; регион серверов на выбор. По умолчанию выключен.
-- **YouTube и Google Play на мобильном интернете.** Повтор: рвётся только зависшее соединение
-  (и запрос без ответа тоже, у загрузок Play — через 2–3 с), «малое окно» серверам, которые оператор
-  глушит по ответу, пустой ACK вместо обрыва простаивающего видео, отдельная стратегия для YouTube,
-  по желанию — отбой кэшей оператора (GGC), замер «Скорость YouTube». QUIC, который оператор
-  режет молча, у раздачи по умолчанию закрыт (браузеры сразу идут по HTTPS через обход) или
-  пробивается подделкой, у YouTube и Google Play на телефоне — по переключателю.
-- **Скрытие раздачи и удобство.** `noprovisioning` и TTL 64 на выходе (раздача переписывается), закрытие QUIC клиентам YouTube и выбранным
-  приложениям, состояние модуля прямо в списке модулей, WebUI с проверками и журналами,
-  обновление через менеджер модулей и окно «Вышла новая версия» со списком изменений.
-- **Пауза модуля.** Один выключатель («Основное» → «Пауза модуля») выключает обход, DoH, WARP и Opera, не трогая
-  их настройки, — для своего обходчика (ByeDPI и т. п.) или чтобы проверить, не мешает ли модуль.
+### Раздача и защита
+- **Через VPN или напрямую.** Wi-Fi-точка и USB-модем выходят через VPN-клиент телефона (любой, который поднимает `tun*`) или через
+  оператора. Переключение — кнопкой Action или в WebUI; после перезагрузки включён режим VPN.
+- **Kill-switch.** Правила VPN не встали или их снесла система — трафик клиентов отбрасывается. Сторож ставит правила обратно, аппаратное ускорение
+  раздачи, через которое пакеты обходят VPN, отключено. При смене режима и перезапуске модуля раздача ждёт, пока правила встанут.
+  Без самого VPN раздача по умолчанию через несколько секунд идёт напрямую; «Пауза раздачи без VPN» держит её закрытой.
+- **Скрытие раздачи.** Всё уходит с TTL 64, как у самого телефона. Отдельный модуль для TTL не нужен.
 
-Подробно о каждой функции и все ключи конфига — в [справочнике](docs/settings.md).
+### Сайты без VPN
+- **Обход блокировок** на nfqws2 (zapret2) — и телефону, и раздаче. 74 стратегии; своя, `vt_soft_crck_v6_long`, стоит по умолчанию: у каждого сайта три
+  приёма по очереди, не помог один — следующее соединение идёт с другим.
+- **Каждой сети — своя стратегия.** Подбор в WebUI занимает ~2,5 минуты. Сторож замечает, что стратегия сломалась (меняет её сам, если включить «Автоподбор»).
+- **Банки, Госуслуги и зоны .ru, .рф, .su** обход не трогает, кроме сайтов, которые вы добавили сами. Любое приложение можно пустить мимо обхода целиком.
+
+### DNS
+- **DoH** для телефона и раздачи, с проверкой здоровья и цепочкой запасных серверов. Пропала вся сеть — DNS ждёт её, а не уходит к оператору.
+- **ChatGPT, Gemini, Claude и другие сервисы с ограничением по стране** — через гео-DoH. Модуль раз в сутки проверяет, какой сервер открывает какой сервис,
+  и добавляет новые сервисы с сайта zapret.moe.
+- **Сайты .ru, .рф, .su** — через Яндекс DNS, тоже шифрованно: страницы оплаты банков открываются.
+
+### Когда обход не помогает: выходы
+- **WARP без VPN-приложения** — AmneziaWG или MASQUE (как у приложения 1.1.1.1). Аккаунт и конфиги модуль создаёт сам, порт и имя для оператора подбирает сам.
+  Через WARP идёт то, что вы выбрали: Telegram, Google, свои сайты и приложения — или весь трафик, с исключениями. Отдельно для телефона и для раздачи.
+- **Страна выхода WARP** — 33 на выбор (MASQUE по QUIC, нужен вход в Mozilla). Подключение открывается через Firefox VPN и сразу переходит на вашу сеть.
+- **Свой сервер внутри WARP** — выход с вашего VPN-сервера (AmneziaWG), а оператор видит только Cloudflare.
+- **Firefox VPN** — запасной выход, не зависит от WARP; нужен бесплатный аккаунт Mozilla. Только TCP. Войти можно с телефона, в приложении VPN Tether.
+- **Оператор отбивает весь TCP**, а WARP проходит — модуль сам ведёт всё через WARP, пока напрямую снова не заработает (при включённом WARP;
+  для белых списков — отдельный переключатель).
+
+По умолчанию и WARP, и Firefox VPN выключены.
+
+### YouTube и Google Play
+- Зависшее соединение модуль рвёт сам, и приложение тут же открывает новое. К видеосерверам, которые оператор глушит, — «малое окно» и гонка QUIC.
+- Загрузки Google Play идут без потолка, который YOTA ставит по имени сервера.
+- Если в вашей сети кэш оператора не отвечает на быстрый запуск YouTube (Дом.ру, МТС — ролик стартует на 4–5 с позже), WebUI об этом скажет.
+
+### Удобство
+- **WebUI** — в KernelSU и APatch прямо в менеджере, в Magisk через приложение VPN Tether. Проверка сайтов и сети, журнал, «Отправить логи» без личных адресов.
+- **Пауза модуля** одной кнопкой: обход, DNS и выходы выключаются, настройки остаются.
+- Обновление через менеджер, с перечнем изменений. Настройки обновление не трогает.
+
+Каждая функция подробно и все ключи конфига — в [справочнике](docs/settings.md).
 
 ## Совместимость
 
@@ -151,7 +178,7 @@ cd vpn-tethering-ultra/module && zip -r ../vpn-tethering-ultra.zip .
 - **Action** (кнопка ▶ у модуля в менеджере) переключает VPN ↔ напрямую. Демон подтверждает
   переключение, и Action показывает статус: где идёт раздача, режим, DNS раздачи и телефона,
   kill-switch.
-- **WebUI** — основное место для настроек: вкладки Главная, Обход, Выходы (WARP и Opera), DNS, Сервис. Кнопка
+- **WebUI** — основное место для настроек: вкладки Главная, Обход, Выходы (WARP и Firefox VPN), DNS, Сервис. Кнопка
   «Применить» перечитывает настройки без перезагрузки и без обрыва соединений клиентов, если
   не менялись DNS или kill-switch. В «Сервис → Настройки» — экспорт настроек и своего списка
   сайтов обхода файлом в «Загрузки», импорт из такого файла и сброс к умолчаниям. В «Сервис →
@@ -169,8 +196,8 @@ cd vpn-tethering-ultra/module && zip -r ../vpn-tethering-ultra.zip .
 через обход DPI. Если обход или свой DNS не нужны, их можно выключить на Главной.
 
 **Помогает ли обход от любой блокировки?**
-Нет. zapret работает против блокировок по имени сайта (SNI). Против блокировок по IP-адресу
-он не помогает — для таких сайтов нужен VPN. Обход действует только на трафик мимо VPN:
+Нет. zapret работает против блокировок по имени сайта (SNI). Сайты, закрытые по IP-адресу, он открывает лишь изредка —
+для них есть WARP, Firefox VPN или обычный VPN. Обход действует только на трафик мимо VPN:
 туннель и соединения VPN-клиентов модуль не трогает.
 
 **Ноутбук на Windows не выходит в интернет при включённом строгом TTL.**
@@ -179,7 +206,7 @@ cd vpn-tethering-ultra/module && zip -r ../vpn-tethering-ultra.zip .
 `TETHER_TTL_FIX` («Исправлять TTL раздачи», с 3.29.0 включено по умолчанию): модуль сам поставит пакетам
 Windows TTL как у телефона.
 
-**Ноутбук на Windows через раздачу пишет «Нет подключения к интернету», часть сайтов не открывается (движок nfqws2).**
+**Ноутбук на Windows через раздачу пишет «Нет подключения к интернету», часть сайтов не открывается.**
 Приёмы стратегии hardcorp74 держатся на метках времени TCP, а Windows по умолчанию их не ставит:
 поддельные пакеты доходят до сервера как настоящие. Модуль это видит по каждому соединению и для
 соединений без метки меняет приём (свой `fool_nots` в `zapret2/lua/vpn-tether.lua`: стенд 12.11 — без
@@ -226,7 +253,7 @@ VPN-клиента отвечает адресом вида `240.0.0.140`. Andro
 **Где логи?**
 Основной лог — `/data/local/tmp/vpn_tether.log` (прошлый запуск — `vpn_tether.log.prev`),
 сообщения дублируются в logcat с тегом `vpn_tether`. Хвост лога виден во вкладке «Сервис»,
-там же кнопка «Отправить логи». С вопросами и логами — в [чат](https://t.me/+0PwX1WxG4wYxYTky) или
+там же кнопка «Отправить логи» (адреса телефона и своего сервера в файле заменены метками). С вопросами и логами — в [чат](https://t.me/+0PwX1WxG4wYxYTky) или
 в [Issues](https://github.com/JagKubarev/vpn-tethering-ultra/issues) (см. [Связь](#связь)).
 
 ## Связь
@@ -243,7 +270,7 @@ VPN-клиента отвечает адресом вида `240.0.0.140`. Andro
 Нумерация `X.Y.Z`: **X** — этап, **Y** — заметная функция, **Z** — исправления.
 `versionCode` = X·10000 + Y·100 + Z (3.8.1 → 30801). До 23.10.2026 у модуля было две
 нумерации (внешняя 2.x и внутренняя 3.x-hybrid) — таблица соответствия в [`CHANGELOG.md`](CHANGELOG.md).
-Теги `v1.0` … `v3.29.0`; подробности — в начале `module/service.sh` и в `CHANGELOG.md`.
+Теги `v1.0` … `v3.31.0`; подробности — в начале `module/service.sh` и в `CHANGELOG.md`.
 
 <details>
 <summary>Кратко по версиям</summary>
@@ -320,31 +347,35 @@ VPN-клиента отвечает адресом вида `240.0.0.140`. Andro
 | 3.27.1 | 34 стратегии kinlay0 (сборка Flowseal для zapret2) — всего 70; подбор честнее (не под отказом мёртвым фронтам, проверки мимо AdGuard); гео-DNS при откате на запасной |
 | 3.28.0 | Свой сервер после WARP; MASQUE (HTTP/3, порт с перебором); имя в I1 для AmneziaWG; «весь трафик» через WARP или Opera; всё через WARP при мёртвом TCP и белых списках; Telegram на российской площадке WARP; nfqws2 v1.0.8; WebUI со сворачиваемыми разделами и «Сервисами для ИИ» |
 | 3.29.0 | Пауза модуля (`VT_PAUSE`); скрытие раздачи — всё с TTL 64, исправление TTL по умолчанию; окно «Вышла новая версия» со списком изменений; `vt_soft_crck_v6` по умолчанию, запасные стратегии мимо подбора, synack всем, проверка YouTube API; WARP: MASQUE на российской площадке → AmneziaWG, занятый туннель не снимается; WebUI: один раскрытый раздел, DNS тремя кнопками. |
+| 3.30.0 | Видео с кэшей оператора без обрыва на 2-й секунде; WARP на YOTA на любом порту; .ru/.рф/.su через Яндекс DNS; скорость WARP по часам; логи без личных адресов; nfqws2 1.0.9. |
+| 3.31.0 | Firefox VPN вместо прокси Opera, вход в Mozilla с телефона; страна выхода WARP; MASQUE на 32-битных; стратегия `vt_soft_crck_v6_long` с тремя приёмами; загрузки Play без потолка; гео-DoH по сервисам; закрыты утечки на переключениях; nfqws1 вырезан. |
 
 </details>
 
 ## Благодарности и сторонние компоненты
 
 Модуль опирается на работу других открытых проектов. В `module/bin/` лежат их готовые
-бинарники, лицензии и источники — рядом (`*.LICENSE`, `*.SOURCE`, с sha256 исходных архивов).
+бинарники, лицензии и источники — рядом (`*.LICENSE`, `*.SOURCE`, с контрольными суммами).
 
 | Компонент | Версия | Проект | Лицензия |
 |---|---|---|---|
-| `nfqws` | из zapret v72.13 | [bol-van/zapret](https://github.com/bol-van/zapret) | MIT ([`nfqws.LICENSE`](module/bin/nfqws.LICENSE)) |
-| `nfqws2` | zapret2 v1.0.8 (официальная сборка под Android) | [bol-van/zapret2](https://github.com/bol-van/zapret2) | MIT ([`zapret2/LICENSE`](module/zapret2/LICENSE), источники — [`zapret2/SOURCE.txt`](module/zapret2/SOURCE.txt)) |
+| `nfqws2` | zapret2 v1.0.9, своя сборка с одной правкой ([`tools/nfqws2-build`](tools/nfqws2-build)) | [bol-van/zapret2](https://github.com/bol-van/zapret2) | MIT ([`zapret2/LICENSE`](module/zapret2/LICENSE), источники — [`zapret2/SOURCE.txt`](module/zapret2/SOURCE.txt)) |
 | Lua, подделки, стратегии nfqws2 | из nfqws2-android v3.0.0 и v3.1.1 | [Dea1hwa1cher/nfqws2-android](https://github.com/Dea1hwa1cher/nfqws2-android), [kinlay0/zapret2-discord-youtube-strats](https://github.com/kinlay0/zapret2-discord-youtube-strats); авторы стратегий — [`meta.tsv`](module/zapret2/strategies/meta.tsv) | MIT |
-| `opera-proxy` | v1.31.0 | [Alexey71/opera-proxy](https://github.com/Alexey71/opera-proxy) (форк Snawoot/opera-proxy) | MIT ([`opera-proxy.LICENSE`](module/bin/opera-proxy.LICENSE)) |
-| `hev-socks5-tproxy` | 2.13.1 | [heiher/hev-socks5-tproxy](https://github.com/heiher/hev-socks5-tproxy) | MIT ([`hev-socks5-tproxy.LICENSE`](module/bin/hev-socks5-tproxy.LICENSE)) |
+| `vtfox` (клиент Firefox VPN) | свой | [`tools/vtfox`](tools/vtfox), порядок обмена — из fxpool-proxy, QUIC — [quic-go](https://github.com/quic-go/quic-go) 0.60.0 | GPL-3.0; fxpool-proxy и quic-go — MIT ([`vtfox.LICENSE`](module/bin/vtfox.LICENSE)) |
+| `hev-socks5-tproxy` | 2.15.0 | [heiher/hev-socks5-tproxy](https://github.com/heiher/hev-socks5-tproxy) | MIT ([`hev-socks5-tproxy.LICENSE`](module/bin/hev-socks5-tproxy.LICENSE)) |
 | `curl` (запасной, если в прошивке нет своего) | 8.23.0 с OpenSSL 3.6.5, ngtcp2 1.26.0, nghttp3 1.19.0 | [curl](https://github.com/curl/curl), [OpenSSL](https://github.com/openssl/openssl) | curl ([`curl.LICENSE`](module/bin/curl.LICENSE)), Apache-2.0 ([`openssl.LICENSE`](module/bin/openssl.LICENSE)), MIT ([`ngtcp2.LICENSE`](module/bin/ngtcp2.LICENSE), [`nghttp3.LICENSE`](module/bin/nghttp3.LICENSE)) |
-| `dnsproxy` | v0.86.0 | [AdguardTeam/dnsproxy](https://github.com/AdguardTeam/dnsproxy) | Apache-2.0 ([`dnsproxy.LICENSE`](module/bin/dnsproxy.LICENSE)) |
+| `dnsproxy` | v0.87.1 | [AdguardTeam/dnsproxy](https://github.com/AdguardTeam/dnsproxy) | Apache-2.0 ([`dnsproxy.LICENSE`](module/bin/dnsproxy.LICENSE)) |
 | `conntrack` | v1.4.8 (статическая сборка) | conntrack-tools, [netfilter.org](https://www.netfilter.org/projects/conntrack-tools/) | GPL-2.0 ([`conntrack.LICENSE`](module/bin/conntrack.LICENSE); рецепт сборки — [`conntrack.SOURCE`](module/bin/conntrack.SOURCE), исходники — [`third_party/conntrack/`](third_party/conntrack/)) |
 | `amneziawg-go` | v3.1.20260828 | [amnezia-vpn/amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go) | MIT ([`amneziawg-go.LICENSE`](module/bin/amneziawg-go.LICENSE); Go — [`golang.LICENSE`](module/bin/golang.LICENSE)) |
 | `awg` | из amneziawg-tools v3.1.20260812 | [amnezia-vpn/amneziawg-tools](https://github.com/amnezia-vpn/amneziawg-tools) | GPL-2.0 ([`awg.LICENSE`](module/bin/awg.LICENSE); сборка — [`amneziawg.SOURCE`](module/bin/amneziawg.SOURCE), исходники — [`third_party/amneziawg/`](third_party/amneziawg/)) |
-| `usque` | v4.2.1 (arm64) | [Diniboy1123/usque](https://github.com/Diniboy1123/usque) | MIT ([`usque.LICENSE`](module/bin/usque.LICENSE), [`usque.SOURCE`](module/bin/usque.SOURCE)) |
+| `usque` | v4.2.1 (armv7 — своя сборка, [`tools/usque`](tools/usque)) | [Diniboy1123/usque](https://github.com/Diniboy1123/usque) | MIT ([`usque.LICENSE`](module/bin/usque.LICENSE), [`usque.SOURCE`](module/bin/usque.SOURCE)) |
 
-`vtpoke` и `vtgid` в `module/bin/` — свои, исходники в [`tools/vtpoke/`](tools/vtpoke/) и [`tools/vtgid/`](tools/vtgid/) (GPL-3.0).
+Свои небольшие программы (GPL-3.0): [`vtqrace`](tools/vtqrace/) и [`vtrace`](tools/vtrace/) — гонки соединений к видеосерверам YouTube, [`vtpoke`](tools/vtpoke/) — пустой ACK
+в притихшие соединения, [`vtswap`](tools/vtswap/) — подмена портов в сбои Instagram и WhatsApp, [`vtgid`](tools/vtgid/) — запуск команд с нужной группой.
 
-Спасибо авторам zapret и zapret2 (bol-van), nfqws2-android (Dea1hwa1cher), kinlay0 и авторам стратегий из `meta.tsv`, dnsproxy (AdGuard), AmneziaWG (Amnezia), usque (Diniboy1123), opera-proxy (Snawoot, Alexey71), hev-socks5-tproxy (heiher), curl и netfilter. Некоторые идеи подбора
+**Что делает каждый файл, когда запускается, куда ходит и как сверить его сумму — в [docs/binaries.md](docs/binaries.md).**
+
+Спасибо авторам zapret и zapret2 (bol-van), nfqws2-android (Dea1hwa1cher), kinlay0 и авторам стратегий из `meta.tsv`, dnsproxy (AdGuard), AmneziaWG (Amnezia), usque (Diniboy1123), hev-socks5-tproxy (heiher), curl и netfilter. Некоторые идеи подбора
 стратегий взяты из ZDT-D, byedpi (`--auto`) и zapret2 (circular), как указано в журнале
 изменений. Спасибо участникам темы на 4PDA за тесты на своих устройствах и сетях.
 
@@ -355,9 +386,12 @@ VPN-клиента отвечает адресом вида `240.0.0.140`. Andro
 | [`module/`](module/) | Сам модуль — из этой папки собирается zip |
 | [`app/`](app/) | Приложение «VPN Tether»: WebUI модуля без менеджера KernelSU (Magisk, Android 8+) |
 | [`docs/settings.md`](docs/settings.md) | Справочник: все настройки, устройство обхода DPI и DNS, файлы и логи |
+| [`docs/binaries.md`](docs/binaries.md) | Программы внутри модуля: зачем каждая, откуда, лицензии и контрольные суммы |
+| [`docs/doh-servers.md`](docs/doh-servers.md) | Каталог DoH-серверов |
 | [`docs/screenshots/`](docs/screenshots/), [`docs/webui/`](docs/webui/) | Скриншоты WebUI |
 | [`third_party/conntrack/`](third_party/conntrack/), [`third_party/amneziawg/`](third_party/amneziawg/) | Исходники `conntrack` и AmneziaWG (GPL), в модуль не входят |
-| [`tools/`](tools/) | Стенды и скрипты замеров для разработки, в модуль не входят |
+| [`measurements/`](measurements/) | Замеры на живых сетях, по которым принимались решения |
+| [`tools/`](tools/) | Исходники своих программ, стенды и скрипты замеров для разработки, в модуль не входят |
 | [`CHANGELOG.md`](CHANGELOG.md) | Полная история изменений |
 | [`update.json`](update.json), [`update-changelog.md`](update-changelog.md) | Обновление через менеджер модулей |
 
@@ -377,19 +411,23 @@ Android (arm64 / armv7). It shares the phone's connection over Wi-Fi hotspot and
 either **through the phone's VPN** (NAT into `tun*`) or **directly**, switchable with the module's
 **Action** button or from the WebUI.
 
+**Why:** Android sends tethered traffic past the phone's VPN, so a laptop behind the hotspot sees blocked sites and exposes the real
+address. Keeping a VPN on all the time is no better: banks object and local sites get slow. Most blocked sites are recognised only by name,
+so the module opens them directly, without a tunnel, and keeps built-in exits (WARP, Firefox VPN, your own server) for those blocked by address.
+
 It provides a fail-closed **kill-switch** with a rule watchdog and removes hardware/BPF tethering
-offload that could leak traffic past the VPN; **encrypted DNS** via dnsproxy (DoH) for tethered
+offload that could leak traffic past the VPN (if the VPN itself is off, sharing goes direct by default; a strict mode keeps it paused); **encrypted DNS** via dnsproxy (DoH) for tethered
 clients and the phone itself, with health checks, an ordered fallback chain and EU-located answers
 for Meta domains (ECS), geo-unblocking DoH for AI services; **DPI circumvention** with zapret2's
-`nfqws2` (the old `nfqws` is a fallback) for traffic outside the VPN — 73 strategies with its own
+`nfqws2` for traffic outside the VPN — 74 strategies with its own
 default, per-network strategies, a strategy scanner, a watchdog, nightly per-site strategies and an
 exclusion list for banks and government services; a built-in **WARP tunnel** (no VPN app needed) over
 AmneziaWG or MASQUE (HTTP/3, like the 1.1.1.1 app) for selected groups — Telegram, Google, custom
 domains, whole apps — or for all traffic, separately for the phone and for tethered devices, with
 configs generated on the phone or imported from AmneziaVPN; your **own VPN server chained inside
 WARP** (the carrier sees only Cloudflare) and automatic all-through-WARP when the carrier drops TCP or
-enables whitelists; a fallback **Opera proxy** exit; **YouTube helpers** for mobile networks (retrying
-stalled connections, a small receive window for servers the DPI kills by their reply, keep-alive ACKs,
+enables whitelists; a fallback exit via **Firefox VPN** (Mozilla account); **YouTube helpers** for mobile networks (retrying
+stalled connections, a small receive window and QUIC racing for servers the DPI kills by their reply, keep-alive ACKs,
 QUIC with fake Initials instead of blocking); tethering stealth (egress TTL 64) and per-app QUIC blocking.
 
 Download the zip from [Releases](https://github.com/JagKubarev/vpn-tethering-ultra/releases/latest),
@@ -400,10 +438,9 @@ questions: [chat](https://t.me/+0PwX1WxG4wYxYTky); bug reports: [Issues](https:/
 documentation are in Russian; the full reference is [docs/settings.md](docs/settings.md).
 
 The module's own code is licensed under **GPL-3.0**. Bundled third-party binaries: `nfqws2` from
-[zapret2](https://github.com/bol-van/zapret2) v1.0.8 with Lua and strategies from
-[nfqws2-android](https://github.com/Dea1hwa1cher/nfqws2-android) (MIT), `nfqws` from
-[zapret](https://github.com/bol-van/zapret) v72.13 (MIT), [dnsproxy](https://github.com/AdguardTeam/dnsproxy)
-v0.86.0 (Apache-2.0), `conntrack` v1.4.8 from conntrack-tools (GPL-2.0), [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go)
+[zapret2](https://github.com/bol-van/zapret2) v1.0.9 (own build with one patch) with Lua and strategies from
+[nfqws2-android](https://github.com/Dea1hwa1cher/nfqws2-android) (MIT), [dnsproxy](https://github.com/AdguardTeam/dnsproxy)
+v0.87.1 (Apache-2.0), `conntrack` v1.4.8 from conntrack-tools (GPL-2.0), [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go)
 (MIT) and `awg` from amneziawg-tools (GPL-2.0), [usque](https://github.com/Diniboy1123/usque) (MIT),
-[opera-proxy](https://github.com/Alexey71/opera-proxy) (MIT), [hev-socks5-tproxy](https://github.com/heiher/hev-socks5-tproxy)
-(MIT) and a fallback `curl` 8.23.0 with OpenSSL (curl / Apache-2.0); GPL sources are in `third_party/`.
+[hev-socks5-tproxy](https://github.com/heiher/hev-socks5-tproxy)
+(MIT) and a fallback `curl` 8.23.0 with OpenSSL (curl / Apache-2.0); GPL sources are in `third_party/`. What each binary does and its checksums: [docs/binaries.md](docs/binaries.md) (in Russian).

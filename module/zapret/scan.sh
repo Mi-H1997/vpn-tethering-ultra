@@ -1,10 +1,8 @@
 #!/system/bin/sh
 # ============================================================================
-# Подбор стратегии nfqws (генератор + проверка на живом канале).
+# Подбор стратегии nfqws2 (перебор готовых, проверка на живом канале).
 #
 #   scan.sh quick|full "сайт1 сайт2 ..."
-#   scan.sh yt|dc            только YouTube или только Discord: быстрый набор и
-#                            замер скорости, меняется только его стратегия
 #   scan.sh quic             проходит ли QUIC YouTube с подделкой в этой сети
 #                            (итог — ZQUIC, показывает WebUI, подделку не включает)
 #   scan.sh sites ["сайт ..."]  сайтам, которых основная стратегия не
@@ -20,9 +18,8 @@
 # сертификаты) — после окончания всё снимается (trap).
 #
 # Результаты: $OUT.status (КЛЮЧ=значение) и $OUT.results:
-#   ok|всего|сломал|сред_мс|аргументы|этап|подробности|мс_YouTube|мс_Discord
-# Замер скорости (yt|dc) — $OUT.speed: КБ/с|аргументы.
-# В аргументах @G / @Q — fake-файлы модуля (service.sh подставит пути).
+#   ok|всего|сломал|сред_мс|z2:стратегия|этап|подробности|мс_YouTube|мс_Discord
+# Стратегия — «z2:<имя файла>» из zapret2/strategies.
 # ============================================================================
 MODDIR="${0%/*}/.."
 [ -f "$MODDIR/service.sh" ] || MODDIR=/data/adb/modules/vpn-to-hotspot-usb
@@ -53,9 +50,6 @@ OUT=/data/local/tmp/vpn_tether_zscan
 Q=203
 MODE="${1:-quick}"
 MODE0="$MODE"
-# подбор одной группы — быстрый набор со своим концом (см. GRP ниже)
-GRP=""
-case "$MODE" in yt|dc) GRP=$MODE; MODE=quick ;; esac
 # сторож пишет в свои файлы: иначе через 15 минут он стирал таблицу подбора, и в
 # WebUI это выглядело как новый подбор (05.11). Замок и метки — общие
 OUTB=$OUT
@@ -63,10 +57,6 @@ OUTB=$OUT
 [ "$MODE" = check ] && OUT=/data/local/tmp/vpn_tether_zcheck
 SITES="$2"
 SITES_ARG="$2"
-case "$GRP" in
-    yt) SITES="www.youtube.com i.ytimg.com youtubei.googleapis.com" ;;
-    dc) SITES="discord.com gateway.discord.gg cdn.discordapp.com" ;;
-esac
 [ -n "$SITES" ] || [ "$MODE" = sites ] || SITES="www.youtube.com i.ytimg.com youtubei.googleapis.com discord.com gateway.discord.gg x.com www.facebook.com rutracker.org www.linkedin.com ya.ru www.google.com"
 # контрольные сайты без блокировок: по ним отличаем "заблокировано" от "нет связи"
 for _c in ya.ru www.google.com; do case " $SITES " in *" $_c "*) ;; *) SITES="$SITES $_c" ;; esac; done
@@ -108,8 +98,9 @@ QYT="www.youtube.com i.ytimg.com youtubei.googleapis.com"
 QH=rr1---sn-gvnuxaxjvh-n8vz.googlevideo.com
 ZQUIC=/data/adb/vpn_tether_zapret_quic      # ключ|название|1 подделка проходит, 0 нет|epoch
 QBY=0
-nq_up() { # nq_up "<аргументы с @G/@Q>" | "z2:<стратегия nfqws2>" | "z2q:<её QUIC>" -> nfqws на очереди сканера, $NQPID
-    local real _i _a
+nq_up() { # nq_up "z2:<стратегия>" | "z2q:<её QUIC>" -> nfqws2 на очереди сканера, $NQPID
+    local _i _a
+    NQ_CIRC=0   # стратегия с circular — test_sites даёт не открывшимся ещё попытки
     case "$1" in
         z2:*)
             # лог прошлого прогона — вон до запуска: иначе в нём уже есть «copy_packet», ожидание
@@ -126,6 +117,7 @@ nq_up() { # nq_up "<аргументы с @G/@Q>" | "z2:<стратегия nfqw
             "$NQ2" $_a > "$TMP/nq.log" 2>&1 &
             NQPID=$!
             set +f
+            NQ_CIRC=0; case "$_a" in *":lua-desync=circular"*|*"--lua-desync=circular"*) NQ_CIRC=1 ;; esac
             # nfqws2 грузит Lua и подделки: до привязки к очереди пакеты шли бы мимо (--queue-bypass)
             _i=0
             while [ $_i -lt 30 ] && kill -0 "$NQPID" 2>/dev/null && ! grep -q 'copy_packet' "$TMP/nq.log" 2>/dev/null; do sleep 0.1; _i=$((_i + 1)); done
@@ -143,11 +135,6 @@ nq_up() { # nq_up "<аргументы с @G/@Q>" | "z2:<стратегия nfqw
             while [ $_i -lt 30 ] && kill -0 "$NQPID" 2>/dev/null && ! grep -q 'copy_packet' "$TMP/nq.log" 2>/dev/null; do sleep 0.1; _i=$((_i + 1)); done
             return 0 ;;
     esac
-    real=$(echo "$1" | sed "s#@G#@$ZDIR/tls_clienthello_www_google_com.bin#g; s#@Q#@$ZDIR/quic_initial_www_google_com.bin#g")
-    # группа 3998 = ZAPRET_GID из service.sh: основной zapret её не трогает
-    "$NQ" --qnum=$Q --uid=0:3998 --bind-fix4 $real > "$TMP/nq.log" 2>&1 &
-    NQPID=$!
-    sleep 0.6
 }
 quic_try() { # quic_try "сайт ..." -> сколько ответили по QUIC
     local h pids=""
@@ -164,7 +151,7 @@ quic_try() { # quic_try "сайт ..." -> сколько ответили по Q
     wait $pids
     ls "$TMP"/q.* 2>/dev/null | wc -l
 }
-quic_vid() { # скачалось ли с именем видеосервера: файл как в speed_one
+quic_vid() { # скачалось ли с именем видеосервера: файл с dl.google.com
     local ip c
     for ip in $QIPS; do
         c=$("$QC" -s -k -o /dev/null -m 6 -r 0-2097151 --http3-only --interface "$WAN" --connect-to "$QH:443:$ip:443" -H 'Host: dl.google.com' \
@@ -222,18 +209,14 @@ quic_check() { # итог — в $QMSG; не понятно или нет свя
         event "$QMSG"
         return 1
     fi
-    # nfqws2 — приёмы QUIC стратегии сети (у nfqws1 — подделка Initial Google, как у демона)
-    if [ "$ENG" = nfqws2 ]; then
-        _qs=$(sh "$MODDIR/service.sh" --zapret2-strategy "${NETID%%"|"*}" "${NETID#*"|"}" 2>/dev/null)
-        if [ -z "$_qs" ] || ! zapret2_scan_quic_args "$_qs" "$Q" >/dev/null; then
-            quic_rules -D; QBY=0
-            QMSG="QUIC: у стратегии ${_qs:-сети} нет приёмов для QUIC — итог не меняю"
-            return 1
-        fi
-        nq_up "z2q:$_qs"
-    else
-        nq_up "--dpi-desync=fake --dpi-desync-repeats=6 --dpi-desync-fake-quic=@Q"
+    # приёмы QUIC стратегии сети
+    _qs=$(sh "$MODDIR/service.sh" --zapret2-strategy "${NETID%%"|"*}" "${NETID#*"|"}" 2>/dev/null)
+    if [ -z "$_qs" ] || ! zapret2_scan_quic_args "$_qs" "$Q" >/dev/null; then
+        quic_rules -D; QBY=0
+        QMSG="QUIC: у стратегии ${_qs:-сети} нет приёмов для QUIC — итог не меняю"
+        return 1
     fi
+    nq_up "z2q:$_qs"
     if ! kill -0 "$NQPID" 2>/dev/null; then
         NQPID=""; quic_rules -D; QBY=0
         QMSG="QUIC: nfqws не запустился ($(tail -n 1 "$TMP/nq.log" | cut -c1-80)) — итог не меняю"
@@ -265,32 +248,26 @@ quic_check() { # итог — в $QMSG; не понятно или нет свя
     event "$QMSG"
 }
 
-case "$(uname -m)" in aarch64|arm64) NQ="$MODDIR/bin/nfqws-arm64" ;; *) NQ="$MODDIR/bin/nfqws-arm" ;; esac
-# Движок: тот, что сейчас запущен (статус демона), иначе выбранный в настройках. У nfqws2
-# стратегия в таблице, истории и записи сети — «z2:<имя файла стратегии>» (zapret2/strategies),
-# у nfqws1 — аргументы. Свои файлы сетей и истории — у демона ZAPRET2_NETS_FILE/ZAPRET2_HIST_FILE
-ENG=$(sed -n 's/^zapret_engine=//p' "$MODDIR/status" 2>/dev/null)
-[ -n "$ENG" ] || ENG=$(sh "$MODDIR/service.sh" --get ZAPRET_ENGINE 2>/dev/null)
+# Стратегия в таблице, истории и записи сети — «z2:<имя файла стратегии>» (zapret2/strategies).
+# Файлы сетей и истории — у демона ZAPRET2_NETS_FILE/ZAPRET2_HIST_FILE
 case "$(uname -m)" in aarch64|arm64) NQ2="$MODDIR/bin/nfqws2-arm64" ;; *) NQ2="$MODDIR/bin/nfqws2-arm" ;; esac
 HIST2=/data/adb/vpn_tether_zapret2_hist
-if [ "$ENG" = nfqws2 ]; then
-    ZAPRET2_DIR="$MODDIR/zapret2"
-    Z2_RESERVED=""
-    if [ ! -f /data/adb/vpn_tether_z2_reserve ] && [ -r "$ZAPRET2_DIR/reserve.list" ]; then
-        Z2_RESERVED=$(tr '\n' ' ' < "$ZAPRET2_DIR/reserve.list")
-    fi
-    # имя в подделке — как у демона (ZAPRET2_FAKE_SNI; zapret2_strat_load подставит)
-    ZAPRET2_FAKE_SNI=$(sh "$MODDIR/service.sh" --get ZAPRET2_FAKE_SNI 2>/dev/null)
-    # zapret2_scan_args (zapret2_strat_load, zapret2_fool) — та же сборка стратегии, что у демона (в файле только
-    # функции и переменные; имена с функциями сканера не совпадают)
-    . "$MODDIR/lib/zapret.sh"
-    # молчащие стойки YouTube этой сети — с малым окном, как у демона (YT_WSSIZE_RAMP; файл — его YT_RAMP_RUN,
-    # всегда с заглушкой 0.0.0.0/32); выключено или пусто — без него
-    if [ "$(sh "$MODDIR/service.sh" --get YT_WSSIZE_RAMP 2>/dev/null)" = 1 ] && \
-       [ "$(sh "$MODDIR/service.sh" --get YT_DEAD_FAILFAST 2>/dev/null)" = 1 ] && \
-       grep -qv '^0\.0\.0\.0/32$' /data/local/tmp/vpn_tether_ytramp.list 2>/dev/null; then
-        SCAN_RAMP=/data/local/tmp/vpn_tether_ytramp.list
-    fi
+ZAPRET2_DIR="$MODDIR/zapret2"
+Z2_RESERVED=""
+if [ ! -f /data/adb/vpn_tether_z2_reserve ] && [ -r "$ZAPRET2_DIR/reserve.list" ]; then
+    Z2_RESERVED=$(tr '\n' ' ' < "$ZAPRET2_DIR/reserve.list")
+fi
+# имя в подделке — как у демона (ZAPRET2_FAKE_SNI; zapret2_strat_load подставит)
+ZAPRET2_FAKE_SNI=$(sh "$MODDIR/service.sh" --get ZAPRET2_FAKE_SNI 2>/dev/null)
+# zapret2_scan_args (zapret2_strat_load, zapret2_fool) — та же сборка стратегии, что у демона (в файле только
+# функции и переменные; имена с функциями сканера не совпадают)
+. "$MODDIR/lib/zapret.sh"
+# молчащие стойки YouTube этой сети — с малым окном, как у демона (YT_WSSIZE_RAMP; файл — его YT_RAMP_RUN,
+# всегда с заглушкой 0.0.0.0/32); выключено или пусто — без него
+if [ "$(sh "$MODDIR/service.sh" --get YT_WSSIZE_RAMP 2>/dev/null)" = 1 ] && \
+   [ "$(sh "$MODDIR/service.sh" --get YT_DEAD_FAILFAST 2>/dev/null)" = 1 ] && \
+   grep -qv '^0\.0\.0\.0/32$' /data/local/tmp/vpn_tether_ytramp.list 2>/dev/null; then
+    SCAN_RAMP=/data/local/tmp/vpn_tether_ytramp.list
 fi
 # все стратегии nfqws2: первой — $1 (текущая сети), дальше по имени. Запасные (reserve.list) — мимо, кроме
 # текущей: она контроль подбора, даже если её выбрали из запасных вручную
@@ -302,21 +279,19 @@ WAN=$(sed -n 's/^wan=//p' "$MODDIR/status" 2>/dev/null)
 IPT="iptables -w 2"
 TMP="$OUT.tmp"
 EVENTS=/data/adb/vpn_tether_zapret_events
-HIST=/data/adb/vpn_tether_zapret_hist
-ZNETS=/data/adb/vpn_tether_zapret_nets
-ZALT=/data/adb/vpn_tether_zapret_alt        # своя стратегия сайтов: ключ|название|сайт|аргументы|дата
+ZALT=/data/adb/vpn_tether_zapret_alt        # своя стратегия сайтов: ключ|название|сайт|z2:стратегия|дата
 ZSKIP=/data/adb/vpn_tether_zapret_altskip   # не открылись ничем: ключ|сайт|epoch (сутки не проверяем)
 # История подборов (WebUI, «последние 5 подборов»): ключ сети|epoch|стратегия nfqws2|открыла|сайтов|поломок|мс|не открылись
 ZSCANH=/data/adb/vpn_tether_zscan_hist
 ZAUTO=/data/adb/vpn_tether_zapret_auto.txt  # автосписок nfqws
-case "$MODE" in quick|full|check|sites|quic|api) ;; *) echo "scan.sh: режим quick|full|check|sites|quic|api|yt|dc" >&2; exit 2 ;; esac
+case "$MODE" in quick|full|check|sites|quic|api) ;; *) echo "scan.sh: режим quick|full|check|sites|quic|api" >&2; exit 2 ;; esac
 
 st() { # обновить файл состояния: st key=val ...
     local k
     for k in "$@"; do eval "S_${k%%=*}=\"\${k#*=}\""; done
     {
         echo "state=$S_state"; echo "mode=$MODE"; echo "done=$S_done"; echo "total=$S_total"
-        echo "stage=$S_stage"; echo "msg=$S_msg"; echo "blocked=$S_blocked"; echo "started=$S_started"; echo "grp=${GRP:-$S_grp}"
+        echo "stage=$S_stage"; echo "msg=$S_msg"; echo "blocked=$S_blocked"; echo "started=$S_started"
     } > "$OUT.status.tmp" && mv -f "$OUT.status.tmp" "$OUT.status"
 }
 
@@ -392,7 +367,7 @@ on_exit() {
 # и pid-файл — второй испортил бы первому данные и удалил его pid
 _p=$(cat "$OUTB.pid" 2>/dev/null)
 if [ -n "$_p" ] && [ "$_p" != "$$" ] && kill -0 "$_p" 2>/dev/null; then
-    case "$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)" in *zapret/scan.sh*) exit 0 ;; esac
+    case "$(cat "/proc/$_p/cmdline" 2>/dev/null | tr '\0' ' ')" in *zapret/scan.sh*) exit 0 ;; esac
 fi
 trap on_exit EXIT
 trap 'exit 0' INT TERM
@@ -409,14 +384,12 @@ _i=0; while [ -n "$(find /data/local/tmp/vpn_tether_warpgen.lock -maxdepth 0 -mm
 # nfqws на нашей очереди от убитого (kill -9, OOM) прогона: иначе очередь
 # занята, все прогоны «nfqws: …», и сирота портит HTTPS от root
 for _p in $(pgrep -f "nfqws.*--qnum=$Q " 2>/dev/null); do kill -9 "$_p" 2>/dev/null; done
-S_done=0; S_total=0; S_blocked=""; S_grp=""; S_started=$(date +%H:%M:%S)
+S_done=0; S_total=0; S_blocked=""; S_started=$(date +%H:%M:%S)
 # проверка QUIC своей таблицы не даёт: оставляем таблицу прошлого подбора
 if [ "$MODE" = quic ]; then
     S_blocked=$(sed -n 's/^blocked=//p' "$OUT.status" 2>/dev/null)
-    S_grp=$(sed -n 's/^grp=//p' "$OUT.status" 2>/dev/null)
 else
     : > "$OUT.results"
-    : > "$OUT.speed"
 fi
 st state=running stage="подготовка" msg=""
 
@@ -435,24 +408,14 @@ if [ "$MODE" = sites ] && [ "$ZSCAN_AUTO" = 1 ] && wave_recent 60; then
     st state=error msg="недавно была волна Google — проверку сайтов отложил"
     exit 0
 fi
-if [ "$GRP" = yt ] && wave_recent 15; then
-    st state=error msg="сейчас волна Google: подбор YouTube выбрал бы случайную стратегию. Повторите через 15 минут"
-    exit 1
-fi
-
 [ -n "$WAN" ] || { st state=error msg="модуль ещё не видел сеть оператора"; exit 1; }
 ip -4 addr show "$WAN" 2>/dev/null | grep -q "inet " || { st state=error msg="у $WAN нет адреса — сеть только что сменилась? Повторите через полминуты"; exit 1; }
-[ -x "$NQ" ] || { st state=error msg="нет nfqws"; exit 1; }
-[ "$ENG" = nfqws2 ] && { [ -x "$NQ2" ] && [ -f "$MODDIR/zapret2/lua/zapret-lib.lua" ] || { st state=error msg="нет nfqws2 или его Lua"; exit 1; }; }
+[ -x "$NQ2" ] && [ -f "$MODDIR/zapret2/lua/zapret-lib.lua" ] || { st state=error msg="нет nfqws2 или его Lua"; exit 1; }
 mkdir -p "$TMP"
 # Сеть, в которой подбираем: лучшая стратегия запоминается для неё
 NETID=$(sh "$ZDIR/netid.sh" "$WAN" 2>/dev/null | head -1)
 PERNET=$(sh "$MODDIR/service.sh" --get ZAPRET_PER_NET 2>/dev/null)
 AUTOPICK=$(sh "$MODDIR/service.sh" --get ZAPRET_AUTOPICK 2>/dev/null)   # 0: только показывать, не запоминать
-if [ -n "$GRP" ]; then
-    [ "$ENG" = nfqws2 ] && { st state=error msg="у nfqws2 YouTube и Discord — часть стратегии: подберите общую"; exit 1; }
-    [ "$PERNET" = 1 ] && [ -n "${NETID%%"|"*}" ] || { st state=error msg="своя стратегия YouTube и Discord — только при «своей стратегии для каждой сети» и понятной сети"; exit 1; }
-fi
 if [ "$MODE" = sites ]; then
     [ "$PERNET" = 1 ] && [ -n "${NETID%%"|"*}" ] || { st state=error msg="своя стратегия сайтов — только при «своей стратегии для каждой сети» и понятной сети"; exit 1; }
     if [ -z "$SITES_ARG" ]; then
@@ -477,7 +440,7 @@ fi
 
 # мимо AdGuard; основной zapret не трогает запросы сканера (по биту connmark — его ставит RULE_MK, с этого места)
 if [ "$MODE" = api ]; then
-    [ "$ENG" = nfqws2 ] && [ -x "$QC" ] && grep -q "^Gid:[[:space:]]*$SCAN_GID[[:space:]]" /proc/self/status || { st state=error msg="нужны nfqws2, curl модуля и группа сканера"; exit 1; }
+    [ -x "$QC" ] && grep -q "^Gid:[[:space:]]*$SCAN_GID[[:space:]]" /proc/self/status || { st state=error msg="нужны curl модуля и группа сканера"; exit 1; }
     case "$SITES_ARG" in ''|*[!A-Za-z0-9_-]*) st state=error msg="неверное имя стратегии"; exit 1 ;; esac
     [ -s "$ZAPRET2_DIR/strategies/$SITES_ARG.conf" ] || { st state=error msg="нет файла стратегии"; exit 1; }
 fi
@@ -523,7 +486,7 @@ if [ "$MODE" = quick ] || [ "$MODE" = full ]; then
                     _gc=""
                     [ -n "$_gi" ] && _gc=$(curl -s -k -o /dev/null -m 4 --interface "$WAN" --connect-to "www.google.com:443:$_gi:443" \
                         -w '%{http_code}' https://www.google.com/generate_204 2>/dev/null)
-                    if [ -n "$_gc" ] && [ "$_gc" != 000 ]; then SITES="$SITES $_gh"; SPD_H="$_gh"; fi ;;
+                    if [ -n "$_gc" ] && [ "$_gc" != 000 ]; then SITES="$SITES $_gh"; fi ;;
             esac ;;
     esac
 fi
@@ -587,14 +550,49 @@ done
 # test_sites -> "ok_count avg_ms" и $TMP/res (h ok|rc)
 TPAR=16; [ "$MODE" = sites ] && TPAR=4
 test_sites() {
-    local pids="" n=0
+    local pids="" n=0 h ip v _try
     rm -f "$TMP"/r.* "$TMP"/b.*
     while read -r h ip; do
+        site_one "$h" "$ip"
+        # по 16 сайтов сразу; проверка сайтов (сотни) — по 4: залп ~400
+        # ClientHello к закрытым именам за минуту, похоже, провоцирует ТСПУ
+        # резать абоненту всё на минуты (31.10 14:21: «закрыто 198 из 202»)
+        n=$((n + 1))
+        [ $((n % TPAR)) -eq 0 ] && { wait $pids; pids=""; }
+    done < "$TMP/ips"
+    # ждём только свои curl: голый wait ждал бы и nfqws (он тоже наш потомок)
+    [ -n "$pids" ] && wait $pids
+    site_big
+    # стратегия с circular (v6_long) меняет приём сайта после срыва, и в жизни сайт открывается со 2-й–3-й
+    # попытки: одна попытка мерила бы только первый приём. 27.12 строгий Wi-Fi Дом.ру: discord, x.com, rutracker,
+    # linkedin, cloudflare-dns — первой попыткой нет, с 3-й все 0,13–0,25 с. Не открывшимся — ещё две тем же nfqws2
+    if [ "$NQ_CIRC" = 1 ] && [ -n "$NQPID" ] && kill -0 "$NQPID" 2>/dev/null; then
+        for _try in 2 3; do
+            pids=""; n=0
+            while read -r h ip; do
+                v=""; read -r v _ < "$TMP/r.$h" 2>/dev/null
+                [ "$v" = ok ] && continue
+                rm -f "$TMP/r.$h" "$TMP/b.$h"
+                site_one "$h" "$ip"
+                n=$((n + 1))
+                [ $((n % TPAR)) -eq 0 ] && { wait $pids; pids=""; }
+            done < "$TMP/ips"
+            [ -n "$pids" ] && wait $pids
+            [ "$n" = 0 ] && break
+            site_big
+        done
+    fi
+}
+# один сайт (в фоне, pid — в pids вызывающего): $TMP/r.$h — «ok время» или «x<rc> 0», $TMP/b.$h — большим ClientHello
+site_one() {
+    local h="$1" ip="$2"
         (
             r=$(curl -s -o /dev/null -m 6 --interface "$WAN" --capath "$CA" --resolve "$h:443:$ip" \
-                -w '%{http_code} %{time_total}' "https://$h/" 2>/dev/null)
+                -w '%{http_code} %{time_total} %{time_appconnect}' "https://$h/" 2>/dev/null)
             rc=$?
             set -- $r
+            # TLS прошёл, а страница за 6 с не пришла — запоминаем, у кого (slow_drop)
+            [ "$rc" = 28 ] && [ "$1" = 000 ] && [ -n "$RS_A" ] && case "$3" in ''|0|0[.,]000*) ;; *) echo "$h $RS_A" >> "$TMP/tlsok" ;; esac
             # успех = пришёл HTTP-ответ. ТСПУ режет на рукопожатии; если ответ
             # пришёл, а тело не успело докачаться (медленный канал, rc=28) —
             # блокировку обошли, это не провал стратегии
@@ -610,21 +608,17 @@ test_sites() {
             ) &
             pids="$pids $!"
         fi
-        # по 16 сайтов сразу; проверка сайтов (сотни) — по 4: залп ~400
-        # ClientHello к закрытым именам за минуту, похоже, провоцирует ТСПУ
-        # резать абоненту всё на минуты (31.10 14:21: «закрыто 198 из 202»)
-        n=$((n + 1))
-        [ $((n % TPAR)) -eq 0 ] && { wait $pids; pids=""; }
+}
+# большой ClientHello не прошёл — сайт не открыт (только у тех, что открылись обычным: r.$h — ok)
+site_big() {
+    local h ip v r
+    [ -n "$BIG" ] || return 0
+    while read -r h ip; do
+        r=""; read -r r _ < "$TMP/r.$h" 2>/dev/null
+        [ "$r" = ok ] || continue
+        v=""; read -r v _ < "$TMP/b.$h" 2>/dev/null
+        [ "$v" = ok ] || echo "${v:-xb} 0" > "$TMP/r.$h"
     done < "$TMP/ips"
-    # ждём только свои curl: голый wait ждал бы и nfqws (он тоже наш потомок)
-    [ -n "$pids" ] && wait $pids
-    # большой ClientHello не прошёл — сайт не открыт
-    if [ -n "$BIG" ]; then
-        while read -r h ip; do
-            v=""; read -r v _ < "$TMP/b.$h" 2>/dev/null
-            [ "$v" = ok ] || echo "${v:-xb} 0" > "$TMP/r.$h"
-        done < "$TMP/ips"
-    fi
 }
 
 # Белый список оператора: свои сайты открыты, всё зарубежное закрыто по адресу — стратегия
@@ -738,9 +732,11 @@ if [ -n "$SCAN_RAMP" ]; then
     $IPT -t mangle -I POSTROUTING 1 $RULE_RAMP 2>/dev/null
 fi
 
-# run_strat "<аргументы с @G/@Q>" "этап" -> строка в results
+RS_A=""; _RERUN=""; _NF=""; rm -f "$TMP/tlsok"
+# run_strat "z2:<стратегия>" "этап" -> строка в results
 run_strat() {
     local a="$1" stage="$2" ok=0 brk=0 sum=0 det="" v t
+    RS_A="$a"
     nq_up "$a"
     if ! kill -0 "$NQPID" 2>/dev/null; then
         NQPID=""
@@ -770,99 +766,101 @@ run_strat() {
     [ "$ok" -gt 0 ] && sum=$((sum / ok))
     [ "$yn" -gt 0 ] && ysum=$((ysum / yn))
     [ "$dn" -gt 0 ] && dsum=$((dsum / dn))
-    # 8-е и 9-е поля — среднее время только YouTube и Discord: их стратегии
-    # выбираются отдельно
+    # 8-е и 9-е поля — среднее время только YouTube и Discord (top_grp)
     echo "$ok|$NS|$brk|$sum|$a|$stage|${det# }|$ysum|$dsum" >> "$OUT.results"
     S_done=$((S_done + 1))
     st done=$S_done
     # что-то не открылось — не началась ли волна (выход без записи)
     [ "$ok" -lt "$NS" ] && wave_mid
+    [ "$ok" -lt "$NS" ] && net_fail "$a" "$stage"
     return 0
 }
 
-# Скорость для подбора yt|dc. Открытая страница мало что говорит о видео и файлах,
-# поэтому качаем до 8 МБ за 6 с. Discord — установщик с его CDN. YouTube — приём
-# webctl ytspeed: без подписанной ссылки большого файла на видеосервере нет,
-# поэтому файл с dl.google.com, а имя в TLS — видеосервера.
-SPD_H="${SPD_H:-rr1---sn-gvnuxaxjvh-n8vz.googlevideo.com}"   # свой сервер, если нашёлся выше
-speed_one() { # -> КБ/с, 0 — не скачалось
-    local r ip
-    if [ "$GRP" = yt ]; then
-        # следующий адрес, если не скачалось: 05.11 в 23:17 стратегия дала 0 и 0 на одном
-        # адресе, а через 10 минут на трёх других 14–29 Мбит/с
-        for ip in $SPD_IPS; do
-            r=$(curl -s -k -o /dev/null -m 6 -r 0-8388607 --interface "$WAN" --connect-to "$SPD_H:443:$ip:443" -H 'Host: dl.google.com' \
-                -w '%{http_code} %{speed_download}' "https://$SPD_H/linux/direct/google-chrome-stable_current_amd64.deb" 2>/dev/null)
-            case "$r" in 2*) break ;; esac
-        done
-    else
-        r=$(curl -s -k -L -o /dev/null -m 6 -r 0-8388607 --interface "$WAN" -w '%{http_code} %{speed_download}' \
-            'https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64' 2>/dev/null)
+# Стратегия потеряла два и больше сайта, которые в этом же подборе уже открывались, — она или сеть? Их пробует та, что открыла:
+# не открывает и она — сеть. Ждём, пока откроет (6 раз по 30 с), и меряем стратегию заново; не дождались — выход без записи.
+# 27.12 03:17 YOTA: ~2 мин discord, x.com и linkedin не открывал никто — 11 прогонов подряд 4–5 из 11, через 40 мин те же
+# стратегии 11 из 12. У сторожа — только когда он сам ищет замену (28.12): проверка текущей и прежних идёт с MODE=check, там свой повтор
+net_fail() {   # стратегия этап
+    local ref lost nl n=0 _sg="$S_stage" _ok h ip v
+    case "$MODE" in quick|full) ;; *) return 0 ;; esac
+    [ -z "$_RERUN" ] && [ -z "$_NF" ] || return 0
+    # опорная — лучшая из прежних строк (при равных — последняя): "стратегия|потерянные сайты"
+    ref=$(awk -F'|' '{ l[NR] = $0 } END {
+        for (i = 1; i < NR; i++) { split(l[i], f, "|"); if (f[7] !~ /^nfqws: / && f[1] + 0 > 0 && f[1] + 0 >= m) { m = f[1] + 0; b = i } }
+        if (!b) exit
+        split(l[b], f, "|"); split(l[NR], c, "|")
+        k = split(f[7], d, " "); for (i = 1; i <= k; i++) { sub(/:.*/, "", d[i]); g[d[i]] = 1 }
+        k = split(c[7], d, " "); for (i = 1; i <= k; i++) { sub(/:.*/, "", d[i]); if (!(d[i] in g)) o = o " " d[i] }
+        print f[5] "|" o }' "$OUT.results")
+    lost="${ref#*"|"}"; ref="${ref%%"|"*}"
+    nl=$(echo $lost | wc -w); nl=$((nl))
+    [ -n "$ref" ] && [ "$nl" -ge 2 ] || return 0
+    cp -f "$TMP/ips" "$TMP/ips.nf"
+    L=" $(echo $lost) " awk '{ h = $1; sub(/^www\./, "", h) } index(ENVIRON["L"], " " h " ")' "$TMP/ips.nf" > "$TMP/ips"
+    while :; do
+        _ok=0; RS_A=""; nq_up "$ref"
+        if kill -0 "$NQPID" 2>/dev/null; then
+            test_sites
+            while read -r h ip; do v=""; read -r v _ < "$TMP/r.$h" 2>/dev/null; [ "$v" = ok ] && _ok=$((_ok + 1)); done < "$TMP/ips"
+            kill "$NQPID" 2>/dev/null; wait "$NQPID" 2>/dev/null
+        else
+            _ok=$nl   # не запустилась — судить не по чему
+        fi
+        NQPID=""
+        [ $((_ok * 2)) -ge "$nl" ] && break
+        n=$((n + 1)); [ "$n" -gt 6 ] && break
+        st stage="сеть не пускает открывавшиеся сайты, жду ($n из 6)"
+        sleep 30 & wait $!   # в фоне: «Стоп» (TERM) прерывает wait сразу, а обычный sleep — только досидев
+    done
+    mv -f "$TMP/ips.nf" "$TMP/ips"
+    [ "$n" = 0 ] && return 0
+    sed -i '$d' "$OUT.results"
+    if [ "$n" -gt 6 ]; then
+        event "подбор: перестали открываться все стратегии ($(echo $lost)) — дело в сети: остановился, ничего не запоминаю"
+        [ "$MODE0" = check ] && wd_last "сеть перестала пускать сайты, отложил"
+        st state=done stage="готово" msg="сеть перестала пускать сайты, которые только что открывались, — подбор остановлен, повторите позже"
+        exit 0
     fi
-    set -- $r
-    case "$1" in 2*) r="${2%%.*}"; echo $((r / 1024)) ;; *) echo 0 ;; esac
-}
-speed_strat() { # speed_strat "<аргументы с @G/@Q>" -> строка в $OUT.speed
-    local a="$1" c=0
-    nq_up "$a"
-    kill -0 "$NQPID" 2>/dev/null && c=$(speed_one)
-    kill "$NQPID" 2>/dev/null; wait "$NQPID" 2>/dev/null; NQPID=""
-    echo "$c|$a" >> "$OUT.speed"
-    S_done=$((S_done + 1))
-    st done=$S_done
+    event "подбор: сеть на время перестала пускать $(echo $lost) — подождал и повторил ${1#z2:}"
+    S_done=$((S_done - 1)); st stage="$_sg" done=$S_done
+    _NF=1; run_strat "$1" "$2"; _NF=""
 }
 
-# лучшие N аргументов из results (не ломают, больше ok, быстрее), фильтр по этапу
+# Сайт, который не открыла ни одна стратегия, а TLS с ним прошёл у трёх и больше, — отвечает плохо сам сайт (27.12 rutracker: TLS
+# 0,35 с, страница через 20–29 с, ошибка Cloudflare 525) или его морозят при любой: на выбор не влияет, из таблицы его убираем
+slow_drop() {
+    local d="" h ip s
+    [ -s "$TMP/tlsok" ] || return 0
+    while read -r h ip; do
+        case " $BLOCKED " in *" $h "*) ;; *) continue ;; esac
+        [ "$(awk -v h="$h" '$1 == h && !s[$2]++ { n++ } END { print n + 0 }' "$TMP/tlsok")" -ge 3 ] || continue
+        s="${h#www.}"
+        # открыла хоть одна — остаётся
+        H="$s" awk -F'|' '$7 !~ /^nfqws: / && index(" " $7, " " ENVIRON["H"] ":") == 0 { f = 1 } END { exit !f }' "$OUT.results" && continue
+        d="$d $h"
+    done < "$TMP/ips"
+    [ -n "$d" ] || return 0
+    [ "$(echo $d | wc -w)" -lt "$(echo $BLOCKED | wc -w)" ] || return 0   # тормозят все — сравнивать было бы не на чем
+    D=" $d " awk '!index(ENVIRON["D"], " " $1 " ")' "$TMP/ips" > "$TMP/ips2" && mv -f "$TMP/ips2" "$TMP/ips"
+    s=""; for h in $BLOCKED; do case " $d " in *" $h "*) ;; *) s="$s $h" ;; esac; done
+    BLOCKED="$s"; NS=$(wc -l < "$TMP/ips"); NS=$((NS))
+    D="$d" awk -F'|' -v OFS='|' -v ns="$NS" 'BEGIN { k = split(ENVIRON["D"], x, " "); for (i = 1; i <= k; i++) { sub(/^www\./, "", x[i]); g[x[i]] = 1 } }
+        { $2 = ns; if ($7 !~ /^nfqws: /) { k = split($7, p, " "); o = ""; for (i = 1; i <= k; i++) { h = p[i]; sub(/:.*/, "", h); if (!(h in g)) o = o (o == "" ? "" : " ") p[i] }; $7 = o } print }' \
+        "$OUT.results" > "$TMP/res3" && mv -f "$TMP/res3" "$OUT.results"
+    st blocked="$(echo $BLOCKED)"
+    event "подбор: $(echo $d) — TLS проходит, страница не приходит ни у одной стратегии: медленный сам сайт, в оценку не беру"
+}
+
+# лучшие N стратегий из results (не ломают, больше ok, быстрее), фильтр по этапу
 best() { # best N [этап]
     grep "|${2:-}" "$OUT.results" | awk -F'|' '$3 == 0' | sort -t'|' -k1,1nr -k4,4n | head -n "$1" | cut -d'|' -f5
 }
 
-POS_A="1 2 midsld sniext+1 1,midsld host+1 1,host+1,midsld"
-# ts один нельзя: у клиентов Windows TCP timestamps выключены, фейк дойдёт до
-# сервера. В паре с md5sig (быстрый подбор) можно: фейк отбросит и там
-FOOL_ALL="md5sig badseq badsum datanoack ttl3 ttl5 autottl"
-fool_arg() {
-    case "$1" in
-        ttl*)    echo "--dpi-desync-ttl=${1#ttl}" ;;
-        autottl) echo "--dpi-desync-autottl" ;;
-        *)       echo "--dpi-desync-fooling=$1" ;;
-    esac
-}
-FAKE="--dpi-desync-fake-tls=@G"
-
-# Сайты YouTube и Discord в наборе — у них может быть своя стратегия (3.4: свой
-# профиль nfqws по zapret/list-youtube.txt и list-discord.txt)
+# Сайты YouTube и Discord в наборе
 YT_RE='youtube|ytimg|ggpht|googlevideo'
 DC_RE='discord|dis[.]gd'
 NBY=$(echo $BLOCKED | tr ' ' '\n' | grep -cE "$YT_RE")
 NBD=$(echo $BLOCKED | tr ' ' '\n' | grep -cE "$DC_RE")
-# все профили для проверки: YouTube и Discord по своим спискам, остальное — общей
-composite() { # composite ОБЩАЯ [YOUTUBE] [DISCORD]
-    local p=""
-    [ -n "$2" ] && [ "$2" != "$1" ] && p="--filter-tcp=443 --hostlist=$ZDIR/list-youtube.txt $2 --new "
-    [ -n "$3" ] && [ "$3" != "$1" ] && p="$p--filter-tcp=443 --hostlist=$ZDIR/list-discord.txt $3 --new "
-    if [ -n "$p" ]; then echo "$p--filter-tcp=443 $1"; else echo "$1"; fi
-}
-
-# стратегия текущей сети с метками @G/@Q: "" — общая, yt|dc — группы, full — все профили
-strat_of() {
-    sh "$MODDIR/service.sh" --zapret-strategy "${NETID%%"|"*}" "${NETID#*"|"}" "$1" 2>/dev/null | \
-        sed "s#@$ZDIR/tls_clienthello_www_google_com.bin#@G#g; s#@$ZDIR/quic_initial_www_google_com.bin#@Q#g"
-}
-
-# Подбор одной группы: что сравниваем и с чем. Общая и текущая своя — тоже кандидаты
-if [ -n "$GRP" ]; then
-    if [ "$GRP" = yt ]; then GNAME=YouTube; G_RE=$YT_RE; G_T=8; NBG=$NBY; else GNAME=Discord; G_RE=$DC_RE; G_T=9; NBG=$NBD; fi
-    if [ "$NBG" -eq 0 ]; then
-        st state=done stage="готово" msg="$GNAME открывается и без обхода — подбирать нечего"
-        exit 0
-    fi
-    GENX=$(strat_of)
-    OWNX=$(strat_of "$GRP")
-    [ -n "$GENX" ] || { st state=error msg="не узнал стратегию сети"; exit 1; }
-    [ "$GRP" = yt ] && SPD_IPS=$(doh_ip dl.google.com 6 3)
-fi
-
 # --- сайты со своей стратегией (3.6, идея byedpi --auto) ------------------
 # Сайты из списков (или переданные), которых основная стратегия сети не
 # открывает, получают другую: кандидаты — их прежние стратегии, история сети
@@ -871,21 +869,10 @@ fi
 # nfqws). Не открылся ничем — в ZSKIP на сутки (часто блок по IP).
 if [ "$MODE" = "sites" ]; then
     KEY="${NETID%%"|"*}"
-    if [ "$ENG" = nfqws2 ]; then
-        # nfqws2: основная — стратегия сети (z2:<имя>), кандидаты — другие стратегии (ниже)
-        CUR="z2:$(sh "$MODDIR/service.sh" --zapret2-strategy "$KEY" "${NETID#*"|"}" 2>/dev/null)"
-        [ "$CUR" = z2: ] && CUR=""
-        GEN=""
-    else
-        CUR=$(strat_of full)
-        GEN=$(strat_of)
-    fi
+    # основная — стратегия сети, кандидаты — другие (ниже)
+    CUR="z2:$(sh "$MODDIR/service.sh" --zapret2-strategy "$KEY" "${NETID#*"|"}" 2>/dev/null)"
+    [ "$CUR" = z2: ] && CUR=""
     [ -n "$CUR" ] || { st state=error msg="не узнал стратегию сети"; exit 1; }
-    # У YouTube своя стратегия — основная для его доменов тоже кандидат (22.10:
-    # yt3.ggpht.com, логотипы каналов, открывался только основной); иначе
-    # основную все сайты уже не прошли — её не повторяем
-    GEN_X="$GEN"
-    case "$CUR" in *" --new "*) GEN_X="" ;; esac
     cp -f "$TMP/ips" "$TMP/ips.all"
     use_ips() { # use_ips "h1 h2 ..." -> $TMP/ips, $NS
         L=" $1 " awk 'index(ENVIRON["L"], " " $1 " ")' "$TMP/ips.all" > "$TMP/ips"
@@ -917,8 +904,7 @@ if [ "$MODE" = "sites" ]; then
     fi
     : > "$TMP/assign"
     if [ -n "$F" ]; then
-      if [ "$ENG" = nfqws2 ]; then
-        # nfqws2: уже закреплённые за сайтами этой сети (и сетей с тем же названием — демон берёт
+        # уже закреплённые за сайтами этой сети (и сетей с тем же названием — демон берёт
         # их записи, если своих нет), прежние стратегии этих сетей (история сторожа), затем
         # проверенные на YOTA первыми и остальные; без основной, из истории до 4, всего 8. Только те,
         # что демон сайтам даст (zapret2_site_tcp: без своих списков и нескольких профилей в TCP,
@@ -946,46 +932,23 @@ if [ "$MODE" = "sites" ]; then
             done
         } > "$TMP/cands"
         Z2_SITE_RUN=1; UB=""
-      else
-        # кандидаты: уже закреплённые за сайтами этой сети, история сети (и
-        # сетей с тем же названием), проверенный набор; без основной
-        {
-            [ -f "$ZALT" ] && K="$KEY" awk -F'|' '$1 == ENVIRON["K"] && $4 !~ /^z2:/ { print $4 }' "$ZALT"
-            L="${NETID#*"|"}" K="$KEY" awk -F'|' '$1 == ENVIRON["K"] || ($4 == ENVIRON["L"] && ENVIRON["L"] != "") { print $1 }' "$ZNETS" 2>/dev/null > "$TMP/keys"
-            KS=" $(tr '\n' ' ' < "$TMP/keys") " awk -F'|' 'index(ENVIRON["KS"], " " $1 " ") && $2 == "custom" { l[++n] = $3; if ($6 != "") l[++n] = $6; if ($7 != "") l[++n] = $7 } END { for (i = n; i >= 1; i--) print l[i] }' "$HIST" 2>/dev/null
-            echo @@   # дальше встроенный набор
-            cat <<EOF
---dpi-desync=multisplit --dpi-desync-split-pos=1,host+1,midsld --dpi-desync-split-seqovl=1
---dpi-desync=multidisorder --dpi-desync-split-pos=1,midsld
---dpi-desync=hostfakesplit --dpi-desync-hostfakesplit-mod=host=www.google.com --dpi-desync-fooling=md5sig
---dpi-desync=fake,multidisorder --dpi-desync-fooling=md5sig --dpi-desync-split-pos=midsld $FAKE
---dpi-desync=multisplit --dpi-desync-split-seqovl=652 --dpi-desync-split-pos=2 --dpi-desync-split-seqovl-pattern=@G
---dpi-desync=fake,multisplit --dpi-desync-split-seqovl=681 --dpi-desync-split-pos=1 --dpi-desync-fooling=badseq --dpi-desync-repeats=8 --dpi-desync-split-seqovl-pattern=@G $FAKE
---dpi-desync=fakedsplit --dpi-desync-split-pos=1,midsld --dpi-desync-fooling=badseq
-EOF
-        # всего 5: до 3 из истории сети, остальные из встроенного набора
-        } | G="$GEN_X" awk '$0 == "@@" { b = 1; next } NF && $0 != ENVIRON["G"] && !/--wssize|syndata/ && !s[$0]++ {
-            if (b) { if (n < 5) { print; n++ } } else if (n < 3) { print; n++ } }' > "$TMP/cands"
-      fi
         S_total=$((S_done + $(wc -l < "$TMP/cands") * 2))
         NUSED=0
         while IFS= read -r a <&3; do
             [ -n "$F" ] || break
             [ "$NUSED" -lt 3 ] || break
-            # nfqws2: подделка под тем же именем, что у уже закреплённой здесь стратегии, но другая —
+            # подделка под тем же именем, что у уже закреплённой здесь стратегии, но другая —
             # демон эту стратегию пропустил бы (zapret2_alt_profiles)
-            if [ "$ENG" = nfqws2 ]; then
-                zapret2_site_tcp "${a#z2:}" || continue
-                [ -z "$(zapret2_blob_clash "$MB$UB" "$Z2_BASE" "$Z2_SITE")" ] || continue
-                _ub="$Z2_BASE"
-            fi
+            zapret2_site_tcp "${a#z2:}" || continue
+            [ -z "$(zapret2_blob_clash "$MB$UB" "$Z2_BASE" "$Z2_SITE")" ] || continue
+            _ub="$Z2_BASE"
             st stage="сайты: подбираю для $(echo $F | wc -w)"
             use_ips "$F"; run_strat "$a" "сайты"; O=$(opened)
             [ -n "$O" ] || continue
             use_ips "$O"; run_strat "$a" "сайты"; O=$(opened)
             [ -n "$O" ] || continue
             for h in $O; do printf '%s|%s\n' "$h" "$a" >> "$TMP/assign"; done
-            [ "$ENG" = nfqws2 ] && UB="$UB $_ub"
+            UB="$UB $_ub"
             NUSED=$((NUSED + 1))
             F=$(minus "$F" "$O")
         done 3< "$TMP/cands"
@@ -1092,13 +1055,8 @@ if [ "$MODE" = "check" ]; then
         st state=done stage="готово" msg="волна Google (HTTPS молчит и без обхода) — стратегию не трогаю"
         exit 0
     }
-    # текущая — оба профиля (своя YouTube, если есть), с пометками @G/@Q
-    if [ "$ENG" = nfqws2 ]; then
-        CUR="z2:$(sh "$MODDIR/service.sh" --zapret2-strategy "${NETID%%"|"*}" "${NETID#*"|"}" 2>/dev/null)"
-        [ "$CUR" = z2: ] && CUR=""
-    else
-        CUR=$(strat_of full)
-    fi
+    CUR="z2:$(sh "$MODDIR/service.sh" --zapret2-strategy "${NETID%%"|"*}" "${NETID#*"|"}" 2>/dev/null)"
+    [ "$CUR" = z2: ] && CUR=""
     # не узнали текущую — проверять нечего (раньше пустой CUR тоже шёл как «нет связи»)
     [ -n "$CUR" ] || { st state=error msg="не удалось узнать текущую стратегию сети"; exit 1; }
     S_total=2
@@ -1161,7 +1119,7 @@ if [ "$MODE" = "check" ]; then
     fi
     # Без прямых запросов не видно, закрыт ли сайт вообще: в сети без блокировок сторож менял
     # бы стратегию зря. Спрашиваем напрямую только то, что не открылось, и не больше трёх имён
-    _df=0; _do=0
+    _df=0; _do=0; _dip=0; _dipn=""
     for _t in $(last_fail); do
         # в журнале имена без www.: www.youtube.com записан как youtube.com
         _h=$(awk -v h="${_t%%:*}" '$1 == h || $1 == "www." h { print $1; exit }' "$TMP/ips")
@@ -1169,7 +1127,16 @@ if [ "$MODE" = "check" ]; then
         [ -n "$_ip" ] || continue
         _df=$((_df + 1))
         _c=$(curl -s -o /dev/null -m 5 --interface "$WAN" --capath "$CA" --resolve "$_h:443:$_ip" -w '%{http_code}' "https://$_h/" 2>/dev/null)
-        [ -n "$_c" ] && [ "$_c" != 000 ] && _do=$((_do + 1))
+        if [ -n "$_c" ] && [ "$_c" != 000 ]; then
+            _do=$((_do + 1))
+        else
+            # Закрыт ли сам адрес: TLS к нему с чужим именем (example.com). Тишина (rc 28) или сброс соединения — закрыт
+            # по адресу, имя и стратегия ни при чём. 16.12 YOTA: фазы Меты — все её адреса 3–4 мин молчат или рвутся и с
+            # example.com (x.com жив, через WARP 200), у отдельных адресов окна 20–40 с; в фазу не открывала ни одна
+            # стратегия, сторож искал замену v6. Ответ или отказ сервера (alert TLS, «нет соединения» rc 7) — адрес жив
+            _x=$(curl -sSk -o /dev/null -m 5 --interface "$WAN" --resolve "example.com:443:$_ip" https://example.com/ 2>&1; echo " rc=$?")
+            case "$_x" in *" rc=28"|*"reset by peer"*) _dip=$((_dip + 1)); _dipn="$_dipn ${_h#www.}" ;; esac
+        fi
         [ "$_df" -ge 3 ] && break
     done
     # Но если через стратегию не открылись и контрольные (ya.ru, google.com — без блокировок), она сама ломает
@@ -1183,6 +1150,15 @@ if [ "$MODE" = "check" ]; then
         st state=done stage="готово" msg="сайты открыты напрямую — блокировки нет"
         exit 0
     fi
+    # каждый неоткрытый либо открыт напрямую, либо закрыт по адресу — заменой стратегии не помочь. Только если
+    # проверены все неоткрытые (не больше трёх, у каждого нашёлся адрес): иначе среди остальных может быть её поломка
+    _nl=$(last_fail | wc -w); _nl=$((_nl))   # toybox wc может дать число с пробелами
+    if [ "$_brk" = 0 ] && [ "$_dip" -gt 0 ] && [ $((_do + _dip)) = "$_df" ] && [ "$_df" = "$_nl" ]; then
+        event "автопроверка: стратегия не открывает ($(last_fail)), но адреса молчат или рвут соединение и без имени (${_dipn# }) — закрыты по адресу, стратегию не трогаю"
+        wd_last "закрыто по адресу, не меняю"
+        st state=done stage="готово" msg="сайты закрыты по адресу — стратегия ни при чём"
+        exit 0
+    fi
     if [ "$AUTOPICK" = 0 ]; then
         event "автопроверка: стратегия не открывает ($(last_fail)) — автоподбор выключен, не меняю"
         wd_last "не открывает, автоподбор выключен"
@@ -1191,44 +1167,29 @@ if [ "$MODE" = "check" ]; then
     fi
     event "автопроверка: стратегия не открывает ($(last_fail)) — ищу замену"
     # прежние стратегии этой сети и сетей с тем же названием (YOTA = 25011 и
-    # 25002), новые первыми, без повторов (только свои параметры: custom)
-    KEYS=$(L="${NETID#*"|"}" K="${NETID%%"|"*}" awk -F'|' '$4 == ENVIRON["L"] { printf "%s ", $1 } END { print ENVIRON["K"] }' "$ZNETS" 2>/dev/null)
+    # 25002) — по их ключам, новые первыми, без повторов. История: ключ|стратегия|дата|заметка
+    KEYS=$(L="${NETID#*"|"}" K="${NETID%%"|"*}" awk -F'|' '$3 == ENVIRON["L"] { printf "%s ", $1 } END { print ENVIRON["K"] }' /data/adb/vpn_tether_zapret2_nets 2>/dev/null)
     [ -n "$KEYS" ] || KEYS="${NETID%%"|"*}"
-    # строка истории: "общая|youtube|discord" (пусто — как общая)
-    if [ "$ENG" = nfqws2 ]; then
-        # история nfqws2: ключ|стратегия|дата|заметка; сети с тем же названием — по их ключам в ZNETS2
-        KEYS=$(L="${NETID#*"|"}" K="${NETID%%"|"*}" awk -F'|' '$3 == ENVIRON["L"] { printf "%s ", $1 } END { print ENVIRON["K"] }' /data/adb/vpn_tether_zapret2_nets 2>/dev/null)
-        [ -n "$KEYS" ] || KEYS="${NETID%%"|"*}"
-        KS=" $KEYS " awk -F'|' 'index(ENVIRON["KS"], " " $1 " ") && $2 != "" { l[++n] = "z2:" $2 "||" } END { for (i = n; i >= 1; i--) if (!(l[i] in s)) { s[l[i]] = 1; print l[i] } }' \
-            "$HIST2" 2>/dev/null > "$TMP/hist"
-    else
-    KS=" $KEYS " awk -F'|' 'index(ENVIRON["KS"], " " $1 " ") && $2 == "custom" && $3 != "" { l[++n] = $3 "|" $6 "|" $7 } END { for (i = n; i >= 1; i--) if (!(l[i] in s)) { s[l[i]] = 1; print l[i] } }' \
-        "$HIST" 2>/dev/null | grep -vE -e '--wssize|syndata' > "$TMP/hist"
-    fi
+    KS=" $KEYS " awk -F'|' 'index(ENVIRON["KS"], " " $1 " ") && $2 != "" { l[++n] = "z2:" $2 } END { for (i = n; i >= 1; i--) if (!(l[i] in s)) { s[l[i]] = 1; print l[i] } }' \
+        "$HIST2" 2>/dev/null > "$TMP/hist"
     S_total=$((S_done + $(wc -l < "$TMP/hist")))
     st stage="пробую прежние стратегии"
-    while IFS= read -r h; do
-        a="${h%%"|"*}"; y="${h#*"|"}"; d="${y#*"|"}"; y="${y%%"|"*}"
-        [ "$ENG" != nfqws2 ] || z2_allowed "${a#z2:}" || continue
-        c=$(composite "$a" "$y" "$d")
-        [ -n "$a" ] && [ "$c" != "$CUR" ] || continue
-        if passed "$c" "история" && passed "$c" "история"; then
+    while IFS= read -r a; do
+        z2_allowed "${a#z2:}" || continue
+        [ -n "$a" ] && [ "$a" != "$CUR" ] || continue
+        if passed "$a" "история" && passed "$a" "история"; then
             if [ "$(sh "$ZDIR/netid.sh" "$WAN" 2>/dev/null | head -1)" != "$NETID" ]; then
                 wd_last "сеть сменилась во время проверки"
                 st state=done stage="готово" msg="сеть сменилась во время проверки — не запоминаю"
                 exit 0
             fi
-            if [ "$ENG" = nfqws2 ]; then
-                r=$(sh "$MODDIR/webctl.sh" znet2-set "${a#z2:}" "автопроверка: прежняя рабочая" 2>/dev/null)
-            else
-                r=$(sh "$MODDIR/webctl.sh" znet-set custom "$a" "автопроверка: прежняя рабочая" "$y" "$d" 2>/dev/null)
-            fi
+            r=$(sh "$MODDIR/webctl.sh" znet2-set "${a#z2:}" "автопроверка: прежняя рабочая" 2>/dev/null)
             # не сохранилась — не «починил», а дальше по истории и подбор (ревью PR #20)
             case "$r" in
                 OK*) ;;
                 *) event "автопроверка: прежнюю не сохранил (${r:-нет ответа}) — пробую дальше"; continue ;;
             esac
-            event "автопроверка: вернул прежнюю стратегию: $a${y:+ (YouTube: $y)}${d:+ (Discord: $d)}"
+            event "автопроверка: вернул прежнюю стратегию: $a"
             wd_last "починил: прежняя стратегия"
             st state=done stage="готово" msg="вернул прежнюю рабочую стратегию"
             exit 0
@@ -1238,7 +1199,7 @@ if [ "$MODE" = "check" ]; then
     MODE=quick
 fi
 
-if [ "$ENG" = nfqws2 ] && { [ "$MODE" = quick ] || [ "$MODE" = full ]; }; then
+if [ "$MODE" = quick ] || [ "$MODE" = full ]; then
     # Каждая стратегия nfqws2 сама перебирает приёмы — пробуем все (70): ~6 мин на 13T (20.11), на слабых
     # телефонах дольше. Текущая сети — первой
     [ -n "$CUR" ] || CUR="z2:$(sh "$MODDIR/service.sh" --zapret2-strategy "${NETID%%"|"*}" "${NETID#*"|"}" 2>/dev/null)"
@@ -1247,142 +1208,9 @@ if [ "$ENG" = nfqws2 ] && { [ "$MODE" = quick ] || [ "$MODE" = full ]; }; then
     st stage="подбор стратегии nfqws2"
     while IFS= read -r a; do
         [ -n "$a" ] && run_strat "z2:$a" "$([ "$MODE" = full ] && echo полный || echo быстрый)"
-        # от сторожа — до первой, открывшей всё без поломок, как у nfqws1
+        # от сторожа — до первой, открывшей всё без поломок: меньше залп (31.10)
         [ "$MODE0" = check ] && tail -n 1 "$OUT.results" | awk -F'|' '{ exit !($2 > 0 && $1 == $2 && $3 == 0) }' && break
     done < "$TMP/z2list"
-elif [ "$MODE" = "quick" ]; then
-    # проверенные шаблоны (autottl убран: ломал обычные сайты во всех 6 проверенных сетях)
-    # Четыре с badseq в конце — из Zapret-Manager и Flowseal: 05.11 на YOTA открыли
-    # 10 из 10 сайтов и качали с именем видеосервера в обоих кругах (8–27 Мбит/с).
-    # Две последних — по мотивам ByeDPI, md5sig вместо его ttl (подделки с ttl на YOTA
-    # плохие): там же 10 из 10, 13–24 Мбит/с
-    # Три в самом конце — из пресетов zapret2 (сама стратегия, ts заменён на md5sig, кроме
-    # hostfakesplit: там ts,md5sig, Windows-раздаче не мешает): 06.11 на YOTA 10 из 10 в
-    # обоих кругах, с именем видеосервера 3–15 Мбит/с
-    # + S_done: после сторожа (check) прогоны уже были — иначе «30 из 22»
-    S_total=$((S_done + 33))
-    st stage="быстрый подбор${GNAME:+: $GNAME}"
-    if [ -n "$GRP" ]; then
-        S_total=$((S_total + 2))
-        run_strat "$GENX" "быстрый"
-        [ "$OWNX" != "$GENX" ] && run_strat "$OWNX" "быстрый"
-    fi
-    while IFS= read -r a; do
-        [ -n "$a" ] && run_strat "$a" "быстрый"
-        # от сторожа — до первой, открывшей всё без поломок: меньше залп (31.10);
-        # по кнопке — все, там нужна таблица и самая быстрая
-        [ "$MODE0" = check ] && tail -n 1 "$OUT.results" | awk -F'|' '{ exit !($2 > 0 && $1 == $2 && $3 == 0) }' && break
-    done <<EOF
---dpi-desync=multisplit --dpi-desync-split-pos=1,host+1,midsld --dpi-desync-split-seqovl=1
---dpi-desync=multidisorder --dpi-desync-split-pos=1,host+1,midsld
---dpi-desync=multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-split-seqovl=1
---dpi-desync=fakedsplit --dpi-desync-split-pos=1,midsld --dpi-desync-fooling=badseq
---dpi-desync=fake,multidisorder --dpi-desync-fooling=md5sig --dpi-desync-split-pos=midsld $FAKE
---dpi-desync=fake,multidisorder --dpi-desync-fooling=md5sig --dpi-desync-split-pos=1,midsld $FAKE
---dpi-desync=fake,fakeddisorder --dpi-desync-fooling=md5sig --dpi-desync-split-pos=midsld $FAKE
---dpi-desync=fake,multisplit --dpi-desync-fooling=md5sig --dpi-desync-split-pos=1,sniext+1 $FAKE
---dpi-desync=fake,fakedsplit --dpi-desync-fooling=md5sig --dpi-desync-split-pos=1 $FAKE
---dpi-desync=hostfakesplit --dpi-desync-hostfakesplit-mod=host=www.google.com --dpi-desync-fooling=md5sig
---dpi-desync=hostfakesplit --dpi-desync-hostfakesplit-mod=host=sberbank.ru --dpi-desync-fooling=md5sig
---dpi-desync=hostfakesplit --dpi-desync-repeats=4 --dpi-desync-fooling=ts,md5sig --dpi-desync-hostfakesplit-mod=host=ozon.ru
---dpi-desync=hostfakesplit --dpi-desync-repeats=4 --dpi-desync-fooling=ts,md5sig --dpi-desync-hostfakesplit-mod=host=www.google.com
---dpi-desync=fake,multidisorder --dpi-desync-fooling=badseq --dpi-desync-split-pos=1,midsld $FAKE
---dpi-desync=fake,multidisorder --dpi-desync-fooling=badsum --dpi-desync-split-pos=midsld $FAKE
---dpi-desync=fake,multidisorder --dpi-desync-fooling=datanoack --dpi-desync-split-pos=midsld $FAKE
---dpi-desync=fake,multidisorder --dpi-desync-fooling=datanoack --dpi-desync-split-pos=midsld --dpi-desync-fake-tls-mod=rnd,rndsni,padencap
---dpi-desync=fake,multisplit --dpi-desync-split-seqovl=681 --dpi-desync-split-pos=1 --dpi-desync-fooling=badseq --dpi-desync-repeats=8 --dpi-desync-split-seqovl-pattern=@G $FAKE
---dpi-desync=fake,multidisorder --dpi-desync-fooling=md5sig --dpi-desync-split-pos=midsld --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com
---dpi-desync=multidisorder --dpi-desync-split-pos=1,midsld
---dpi-desync=multisplit --dpi-desync-split-seqovl=652 --dpi-desync-split-pos=2 --dpi-desync-split-seqovl-pattern=@G
---dpi-desync=multisplit --dpi-desync-split-pos=1,host+1,midsld --dpi-desync-split-seqovl=1 --dup=2 --dup-cutoff=n3 --dup-fooling=md5sig
---dpi-desync=fake,multidisorder --dpi-desync-fooling=badseq,badsum --dpi-desync-badseq-increment=0 --dpi-desync-badack-increment=-66000 --dpi-desync-split-pos=1,2,3,5,105,host+5,sld-1,endsld-5,endsld --dpi-desync-fake-tls-mod=rnd $FAKE
---dpi-desync=fake,multisplit --dpi-desync-fooling=badseq --dpi-desync-badseq-increment=1000 --dpi-desync-repeats=6 $FAKE
---dpi-desync=fake,multisplit --dpi-desync-split-seqovl=681 --dpi-desync-split-pos=1 --dpi-desync-fooling=badseq --dpi-desync-badseq-increment=10000000 --dpi-desync-repeats=8 --dpi-desync-split-seqovl-pattern=@G --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com
---dpi-desync=fake,fakedsplit --dpi-desync-split-pos=1 --dpi-desync-fooling=badseq --dpi-desync-badseq-increment=2 --dpi-desync-repeats=8 --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com
---dpi-desync=fake,multisplit --dpi-desync-fooling=md5sig --dpi-desync-split-pos=midsld+1,host+3,midsld+5 --dpi-desync-fake-tls-mod=rnd $FAKE
---dpi-desync=fake,multidisorder --dpi-desync-fooling=md5sig --dpi-desync-split-pos=1,host+1,host+3,host+6,host+9,host+12,host+15,host+20,host+25,host+30,host+35 --dpi-desync-fake-tls-mod=rnd,sni=www.google.com $FAKE
---dpi-desync=fake,multisplit --dpi-desync-fooling=md5sig --dpi-desync-split-pos=1,host+2,sld+2,sld+5,sniext+1,sniext+2,endhost-2 --dpi-desync-fake-tls-mod=rnd $FAKE
---dpi-desync=fake,multidisorder --dpi-desync-fooling=md5sig --dpi-desync-split-pos=1,host+2,sld+2,sld+5,sniext+1,sniext+2,endhost-2 --dpi-desync-fake-tls-mod=rnd $FAKE
---dpi-desync=hostfakesplit --dpi-desync-repeats=4 --dpi-desync-fooling=ts,md5sig --dpi-desync-ts-increment=-1000 --dpi-desync-hostfakesplit-mod=host=ozon.ru
---dpi-desync=fake,multisplit --dpi-desync-fake-tls=0x00000000 --dpi-desync-fooling=badseq --dpi-desync-badseq-increment=0 --dpi-desync-split-pos=midsld --dpi-desync-repeats=2
---dpi-desync=fakedsplit --dpi-desync-fooling=badseq --dpi-desync-badseq-increment=0 --dpi-desync-split-pos=midsld
-EOF
-else
-    S_total=$(( 14 + 7 + 32 + 4 + 5 + 2 + 12 + 6 ))
-    # A: только разрез, без подделок
-    st stage="1/4 разрез без подделок"
-    for m in multisplit multidisorder; do
-        for p in $POS_A; do run_strat "--dpi-desync=$m --dpi-desync-split-pos=$p" "1"; done
-    done
-    # B: одна подделка с разными способами «испортить» её для сервера
-    st stage="2/4 виды подделок"
-    for f in $FOOL_ALL; do run_strat "--dpi-desync=fake $(fool_arg $f) $FAKE" "2:$f"; done
-    # лучшие 2 вида подделки (по этапу B), иначе md5sig + badseq
-    F2=$(grep '|2:' "$OUT.results" | awk -F'|' '$3 == 0 && $1 > 0' | sort -t'|' -k1,1nr -k4,4n | head -n 2 | cut -d'|' -f6 | sed 's/^2://')
-    [ -n "$F2" ] || F2="md5sig badseq"
-    [ "$(echo $F2 | wc -w)" = 1 ] && F2="$F2 $( [ "$F2" = md5sig ] && echo badseq || echo md5sig )"
-    # C: подделка + разрез
-    st stage="3/4 подделка + разрез ($(echo $F2))"
-    for f in $F2; do
-        for m in multisplit multidisorder fakedsplit fakeddisorder; do
-            for p in 1 midsld 1,midsld 1,host+1,midsld; do
-                # fakedsplit/fakeddisorder режут в одном месте: 1,midsld = midsld (замер 04.11)
-                case "$m:$p" in faked*:1,midsld) continue ;; esac
-                run_strat "--dpi-desync=fake,$m $(fool_arg $f) --dpi-desync-split-pos=$p $FAKE" "3"
-            done
-        done
-        run_strat "--dpi-desync=hostfakesplit --dpi-desync-hostfakesplit-mod=host=www.google.com $(fool_arg $f)" "3"
-        run_strat "--dpi-desync=hostfakesplit --dpi-desync-hostfakesplit-mod=host=sberbank.ru $(fool_arg $f)" "3"
-    done
-    # приманки с российским SNI (идеи ZDT-D): ТСПУ свои сайты не блокирует,
-    # а при белых списках это может оказаться единственным, что проходит
-    st stage="3/4 приманки с российским SNI"
-    run_strat "--dpi-desync=fake,hostfakesplit --dpi-desync-split-pos=host+1 --dpi-desync-hostfakesplit-midhost=midsld --dpi-desync-hostfakesplit-mod=host=www.google.com --dpi-desync-fake-tls=@G --dpi-desync-fake-tls-mod=rnd,dupsid,sni=sberbank.ru --dpi-desync-fooling=datanoack --dpi-desync-repeats=6 --dpi-desync-cutoff=n6" "3"
-    run_strat "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=3,sld+1 --dpi-desync-split-seqovl=2 --dpi-desync-split-seqovl-pattern=@G --dpi-desync-fake-tls=@G --dpi-desync-fake-tls-mod=rnd,dupsid,sni=max.ru --dpi-desync-fooling=datanoack --dpi-desync-repeats=6 --dpi-desync-cutoff=n5" "3"
-    run_strat "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,host+1,midsld --dpi-desync-split-seqovl=1 --dpi-desync-fake-tls=@G --dpi-desync-fake-tls-mod=rnd,dupsid,sni=gosuslugi.ru --dpi-desync-fooling=datanoack --dpi-desync-cutoff=n5" "3"
-    # подставное имя в hostfakesplit — Max (есть в белых списках). Было vk.com (как у
-    # magisk-zapret2), но 10.11 на YOTA подделка с vk.com и rutube.ru держала видео на
-    # 2,5 Мбит/с во всех кругах (остальные имена 25–47): сайты открываются, видео ползёт
-    run_strat "--dpi-desync=hostfakesplit --dpi-desync-hostfakesplit-mod=host=max.ru --dpi-desync-fooling=md5sig" "3"
-    # C2: разрез с наложением 1 байта (seqovl) — 21.10 YOTA: только он и
-    # multidisorder с позиции 1 проходили с ClientHello Chrome/AdGuard
-    st stage="3/4 разрез с наложением"
-    for p in 1,midsld 1,host+1,midsld 2,midsld host+1,midsld; do
-        run_strat "--dpi-desync=multisplit --dpi-desync-split-pos=$p --dpi-desync-split-seqovl=1" "3"
-    done
-    # C3: подделка из 4 нулевых байт (seq настоящий, испорчен только ack) + разрез по середине имени —
-    # профиль googlevideo у hardcorp74 (nfqws2). 13.11 YOTA, 4 видеосервера × 3 круга: 6/12 и 7/12 с
-    # большим ClientHello против 2/8 и 1/8 у нашей своей YouTube; подделка или разрез по отдельности — 0/12.
-    # И fakedsplit с настоящим seq (сдвиг 0, плохой только ack): подделки ложатся ровно на место кусков;
-    # там же 4/12 и 10/12 — с большим ClientHello лучше (со сдвигом по умолчанию −10000 — мимо)
-    run_strat "--dpi-desync=fake,multisplit --dpi-desync-fake-tls=0x00000000 --dpi-desync-fooling=badseq --dpi-desync-badseq-increment=0 --dpi-desync-split-pos=midsld --dpi-desync-repeats=2" "3"
-    run_strat "--dpi-desync=fakedsplit --dpi-desync-fooling=badseq --dpi-desync-badseq-increment=0 --dpi-desync-split-pos=midsld" "3"
-    # D: лучшие 3 — с другими вариантами поддельного ClientHello и повторами
-    st stage="4/4 варианты подделки"
-    best 3 > "$TMP/top3"
-    while IFS= read -r a; do
-        [ -n "$a" ] || continue
-        b=$(echo "$a" | sed 's# --dpi-desync-fake-tls=@G##')
-        run_strat "$b --dpi-desync-fake-tls-mod=rnd,dupsid" "4"
-        run_strat "$b --dpi-desync-fake-tls=@G --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com" "4"
-        # случайное имя + padding-расширение (самый частый вариант в наборах
-        # zapretdiscordyoutube/src)
-        run_strat "$b --dpi-desync-fake-tls-mod=rnd,rndsni,padencap" "4"
-        run_strat "$a --dpi-desync-repeats=6" "4"
-    done < "$TMP/top3"
-    # E (3.6): новые приёмы nfqws к двум лучшим — дубли пакетов с порчей и
-    # TTL настоящих пакетов. n3 — только SYN и ACK; d2 ClientHello тоже не
-    # дублирует, если его режет desync (замер 04.11), а цепляет ACK после него.
-    # --wssize и syndata здесь нет: они работают на SYN, когда имени ещё нет, —
-    # подбор их мерил, а профиль со списком не применял (03.11 выиграла с --wssize).
-    st stage="5/5 новые приёмы"
-    best 2 > "$TMP/top2e"
-    while IFS= read -r a; do
-        [ -n "$a" ] || continue
-        run_strat "$a --dup=2 --dup-cutoff=n3 --dup-fooling=md5sig" "5"
-        run_strat "$a --dup=1 --dup-cutoff=n3 --dup-autottl" "5"
-        run_strat "$a --orig-autottl=+5 --orig-mod-cutoff=n3" "5"
-    done < "$TMP/top2e"
 fi
 
 # Повтор прогонов, где не открылся один контрольный (ya.ru или Google — они открываются и без обхода): мешала сеть,
@@ -1390,9 +1218,9 @@ fi
 # 26 стратегий подряд дали 1–2 из 11 вместо утренних 10/11, через 20 мин они же — 11/11; brk=1 стоял ровно на прогонах
 # окна. brk=2 (оба контрольных) — стратегия ломает всё сама, не повторяем. В таблице остаётся лучший из двух прогонов.
 # Только если напрямую открылись оба контрольных: с одним ya.ru brk=1 — это и «ломает всё», а окно, где Google закрыт
-# уже на старте (17:43), так не поймать вовсе. Этапы 4–5 полного подбора nfqws1 берут лучших до повтора — их не чинит
+# уже на старте (17:43), так не поймать вовсе.
 _rr=0; case " $BASE_OK " in *" ya.ru "*) case " $BASE_OK " in *" www.google.com "*) _rr=1 ;; esac ;; esac
-if [ -z "$GRP" ] && [ "$MODE0" != check ] && [ "$_rr" = 1 ]; then
+if [ "$MODE0" != check ] && [ "$_rr" = 1 ]; then
     awk -F'|' '$3 == 1 && $6 != "проверка" && $7 !~ /^nfqws: / { print NR "|" $6 "|" $5 }' "$OUT.results" | head -n 40 > "$TMP/rerun"
     if [ -s "$TMP/rerun" ]; then
         _rn=$(wc -l < "$TMP/rerun"); _rb=0
@@ -1413,24 +1241,22 @@ if [ -z "$GRP" ] && [ "$MODE0" != check ] && [ "$_rr" = 1 ]; then
     fi
 fi
 
+{ [ "$MODE" = quick ] || [ "$MODE" = full ]; } && [ "$MODE0" != check ] && slow_drop
+
 # перепроверка лучших: случайный успех не должен выиграть
 st stage="перепроверяю лучшие"
 # лучшие для группы: поломки других сайтов не в счёт, её стратегия к ним не применяется
 top_grp() { # top_grp РЕГУЛЯРКА ПОЛЕ_ВРЕМЕНИ СКОЛЬКО
-    awk -F'|' -v re="$1" -v t="$2" '$5 !~ /--new/ && $7 !~ /^nfqws: / { n = split($7, d, " "); f = 0; for (i = 1; i <= n; i++) if (d[i] ~ re) f++; print f "|" $t + 0 "|" $5 }' "$OUT.results" | \
+    awk -F'|' -v re="$1" -v t="$2" '$7 !~ /^nfqws: / { n = split($7, d, " "); f = 0; for (i = 1; i <= n; i++) if (d[i] ~ re) f++; print f "|" $t + 0 "|" $5 }' "$OUT.results" | \
         sort -t'|' -k1,1n -k2,2n | cut -d'|' -f3 | awk '!s[$0]++' | head -n "$3"
 }
-if [ -n "$GRP" ]; then
-    { echo "$GENX"; echo "$OWNX"; top_grp "$G_RE" "$G_T" 5; } > "$TMP/top"
-else
-    best 3 > "$TMP/top"
-    # + основная сети: перепроверка и ей (03.12: с одним прогоном против трёх у лучших она уезжала вниз, а наверх —
-    # её же копии, которым повезло в первом круге; у похожих стратегий время одного прогона пляшет сильнее разницы)
-    [ -n "$CUR" ] && echo "$CUR" >> "$TMP/top"
-    # + 2 лучших именно для YouTube и Discord (могут не попасть в общие 3)
-    [ "$NBY" -gt 0 ] && top_grp "$YT_RE" 8 2 >> "$TMP/top"
-    [ "$NBD" -gt 0 ] && top_grp "$DC_RE" 9 2 >> "$TMP/top"
-fi
+best 3 > "$TMP/top"
+# + основная сети: перепроверка и ей (03.12: с одним прогоном против трёх у лучших она уезжала вниз, а наверх —
+# её же копии, которым повезло в первом круге; у похожих стратегий время одного прогона пляшет сильнее разницы)
+[ -n "$CUR" ] && echo "$CUR" >> "$TMP/top"
+# + 2 лучших именно для YouTube и Discord (могут не попасть в общие 3)
+[ "$NBY" -gt 0 ] && top_grp "$YT_RE" 8 2 >> "$TMP/top"
+[ "$NBD" -gt 0 ] && top_grp "$DC_RE" 9 2 >> "$TMP/top"
 awk '!s[$0]++' "$TMP/top" > "$TMP/top2" && mv -f "$TMP/top2" "$TMP/top"
 S_total=$((S_done + $(wc -l < "$TMP/top") * 2))
 while IFS= read -r a; do
@@ -1439,136 +1265,33 @@ while IFS= read -r a; do
     run_strat "$a" "проверка"
 done < "$TMP/top"
 
-# Подбор группы: из открывших больше всех — самая быстрая. Скорость на YOTA — лотерея
-# по адресам (ytslow.sh), а обход её почти не меняет (замеры 04–05.11), поэтому
-# берём худший из двух замеров, а своя вместо общей — только если быстрее в 1.5 раза
-if [ -n "$GRP" ]; then
-    awk -F'|' -v re="$G_RE" '$6 == "проверка" && $7 !~ /^nfqws: / { n = split($7, d, " "); f = 0; for (i = 1; i <= n; i++) if (d[i] ~ re) f++
-        if (!($5 in w) || f > w[$5]) w[$5] = f } END { for (a in w) print w[a] "|" a }' "$OUT.results" | sort -t'|' -k1,1n > "$TMP/gf"
-    GF=$(head -n 1 "$TMP/gf" | cut -d'|' -f1)
-    GO=$((NBG - ${GF:-$NBG}))
-    # сейчас своей нет — OWNX совпадает с общей
-    OLD="$OWNX"; [ "$OLD" = "$GENX" ] && OLD=""
-    if [ "$GO" -le 0 ]; then
-        MSG="$GNAME: ни одна стратегия не открыла заблокированные сайты"
-    else
-        awk -F'|' -v m="$GF" '$1 == m' "$TMP/gf" | cut -d'|' -f2- > "$TMP/gc"
-        # Нынешней своей хватает одной удачной перепроверки из двух: сбой на застрявшем
-        # адресе (06.11 у соседней стратегии 5 из 6) не повод её менять
-        OB=$(A="$OLD" awk -F'|' -v re="$G_RE" '$5 == ENVIRON["A"] && $6 == "проверка" && $7 !~ /^nfqws: / { n = split($7, d, " "); f = 0; for (i = 1; i <= n; i++) if (d[i] ~ re) f++
-            if (m == "" || f < m) m = f } END { print m }' "$OUT.results")
-        if [ -n "$OB" ] && [ "$OB" -le "$GF" ] && ! grep -qxF -e "$OLD" "$TMP/gc"; then echo "$OLD" >> "$TMP/gc"; fi
-        S_total=$((S_done + $(wc -l < "$TMP/gc") * 2))
-        st stage="$GNAME: замеряю скорость"
-        for _r in 1 2; do
-            while IFS= read -r a; do speed_strat "$a"; done < "$TMP/gc"
-        done
-        awk -F'|' '!($2 in m) || $1 < m[$2] { m[$2] = $1 } END { for (a in m) print m[a] "|" a }' "$OUT.speed" | sort -t'|' -k1,1nr > "$TMP/gs"
-        SB=$(head -n 1 "$TMP/gs" | cut -d'|' -f1); SA=$(head -n 1 "$TMP/gs" | cut -d'|' -f2-)
-        SG=$(G="$GENX" awk -F'|' '$2 == ENVIRON["G"] { print $1 }' "$TMP/gs")
-        NEW=""
-        if [ -z "$SG" ]; then NEW="$SA"
-        elif [ "$SA" != "$GENX" ] && [ "$SB" -gt 0 ] && [ $((SB * 2)) -ge $((SG * 3)) ]; then NEW="$SA"; fi
-        # Нынешняя своя остаётся, если открыла столько же и лучшая не быстрее её в 1.5 раза:
-        # 06.11 разброс 20 против 25 Мбит/с сменил badseq на разрез без подделки.
-        # Её скорость — лучший из двух замеров: один обрыв не повод менять рабочую.
-        # Открыла меньше — её нет в замерах, и правило её не держит
-        SO=$(G="$OLD" awk -F'|' '$2 == ENVIRON["G"] && $1 > m { m = $1 } END { print m + 0 }' "$OUT.speed")
-        if [ -n "$OLD" ] && [ "$SO" -gt 0 ] && [ $((SB * 2)) -lt $((SO * 3)) ]; then NEW="$OLD"; SB="$SO"; fi
-        if [ "$SB" -eq 0 ]; then how="скорость не измерилась"
-        elif [ -z "$SG" ]; then how="$((SB / 128)) Мбит/с, общая открывает меньше"
-        else how="$((SB / 128)) Мбит/с, у общей $((SG / 128))"; fi
-        if { [ -n "$SG" ] || [ -n "$OLD" ]; } && [ "$SB" -eq 0 ]; then
-            # все нули: сбой замера или скачивание закрыто для всех. Выбирать не из чего
-            MSG="$GNAME: скорость не измерилась, стратегию не меняю"
-        elif [ "$AUTOPICK" = 0 ]; then
-            MSG="$GNAME: автоподбор выключен, стратегию не меняю — выберите в таблице"
-        elif [ "$(sh "$ZDIR/netid.sh" "$WAN" 2>/dev/null | head -1)" != "$NETID" ]; then
-            MSG="сеть сменилась во время подбора — не запоминаю"
-        else
-            # та же, что сейчас: файл сетей и историю не трогаем
-            r=OK; [ "$NEW" = "$OLD" ] || r=$(sh "$MODDIR/webctl.sh" znet-own "$GRP" "$NEW" 2>/dev/null)
-            case "$r" in
-                OK*) if [ -n "$NEW" ]; then MSG="$GNAME: своя стратегия, открыла $GO из $NBG, $how"
-                     else MSG="$GNAME: подходит общая, открыла $GO из $NBG, $how"; fi ;;
-                *)   MSG="не удалось запомнить: ${r#ERR }" ;;
-            esac
-        fi
-    fi
-    event "подбор: $MSG"
-    S_state=done
-    st stage="готово" msg="$MSG"
-    exit 0
-fi
-
 # Лучшая: ничего не ломает, открыла больше заблокированных (по худшему из
 # прогонов), перепроверена, быстрее. Та же логика, что у таблицы в WebUI.
 MSG=""
 NB=$(echo $BLOCKED | wc -w)
-# По группам: остальные сайты (og), YouTube (oy), Discord (od) — по худшему из
-# прогонов. Общая — лучшая для остальных. YouTube и Discord выбираются сами по
-# себе: только их сайты и их время, другие сайты эти стратегии не трогают.
-# Строка: "открыла|открыла_YouTube|открыла_Discord|аргументы".
-pick() { # pick gen|yt|dc
-    awk -F'|' -v nb="$NB" -v nby="$NBY" -v nbd="$NBD" -v re="$YT_RE" -v rd="$DC_RE" -v want="$1" -v eng="$ENG" -v reserve=" $Z2_RESERVED " -v cur="$CUR" '
-    $5 ~ /--new/ { next }
-    # nfqws не запустился: в $7 текст ошибки, а не сайты — иначе такая
-    # стратегия считалась открывшей почти всё (и YouTube целиком)
+# Строка: "открыла|стратегия"
+pick() {
+    awk -F'|' -v nb="$NB" -v reserve=" $Z2_RESERVED " -v cur="$CUR" '
+    # nfqws2 не запустился: в $7 текст ошибки, а не сайты — иначе такая
+    # стратегия считалась открывшей почти всё
     $7 ~ /^nfqws: / { next }
-    { a = $5; brk = $3 + 0; n = split($7, d, " "); fy = 0; fd = 0; fg = 0
-      for (i = 1; i <= n; i++) { if (d[i] ~ re) fy++; else if (d[i] ~ rd) fd++; else fg++ }
-      og = (nb - nby - nbd) - fg; oy = nby - fy; od = nbd - fd
-      if (!(a in runs)) { mg[a] = og; my[a] = oy; md[a] = od; mb[a] = brk }
-      runs[a]++; ms[a] += (want == "yt") ? $8 : (want == "dc") ? $9 : $4
-      if (og < mg[a]) mg[a] = og
-      if (oy < my[a]) my[a] = oy
-      if (od < md[a]) md[a] = od
+    { a = $5; brk = $3 + 0; o = nb - split($7, d, " ")
+      if (!(a in runs)) { mo[a] = o; mb[a] = brk }
+      runs[a]++; ms[a] += $4
+      if (o < mo[a]) mo[a] = o
       if (brk > mb[a]) mb[a] = brk }
     END {
       for (a in runs) {
         # запасные не выбираем, кроме текущей сети (выбрана вручную — может и остаться)
-        if (eng=="nfqws2" && a != cur && index(reserve, " " substr(a,4) " ")) continue
-        if (mb[a] > 0 && want == "gen") continue
-        # у nfqws2 YouTube и Discord — часть общей стратегии: считаем все закрытые сайты вместе
-        o = (want == "yt") ? my[a] : (want == "dc") ? md[a] : (eng == "nfqws2") ? mg[a] + my[a] + md[a] : mg[a]
-        o2 = (want == "gen" && eng != "nfqws2") ? my[a] + md[a] : 0
-        if (o <= 0 && !(want == "gen" && nb == nby + nbd && o2 > 0)) continue
-        t = ms[a] / runs[a]
-        if (b == "" || o > bo || (o == bo && o2 > bo2) || (o == bo && o2 == bo2 && runs[a] > br) || (o == bo && o2 == bo2 && runs[a] == br && t < bt)) { b = a; bo = o; bo2 = o2; br = runs[a]; bt = t; byt = my[a]; bdc = md[a] }
+        if (a != cur && index(reserve, " " substr(a,4) " ")) continue
+        if (mb[a] > 0 || mo[a] <= 0) continue
+        o = mo[a]; t = ms[a] / runs[a]
+        if (b == "" || o > bo || (o == bo && runs[a] > br) || (o == bo && runs[a] == br && t < bt)) { b = a; bo = o; br = runs[a]; bt = t }
       }
-      if (b != "") print bo "|" byt "|" bdc "|" b
+      if (b != "") print bo "|" b
     }' "$OUT.results"
 }
-# Для znet-set: найденная своя, «=» — оставить прежнюю, пусто — стереть. Прежнюю мог
-# найти замер скорости: подбор по сайтам имени видеосервера может и не видеть, поэтому
-# стираем, только если сторож видел, что не открываются именно эти сайты
-own_arg() { # own_arg НАЙДЕННАЯ РЕГУЛЯРКА
-    if [ -n "$1" ]; then echo "$1"
-    elif [ "$WD" = 1 ] && echo "$FAIL1" | grep -qE "$2"; then echo ""
-    else echo "="; fi
-}
-# своя — если открывает больше или при том же счёте быстрее на 20%:
-# меньше — разброс сети, менять стратегию не за что
-grp_ms() { A="$1" awk -F'|' -v t="$2" '$5 == ENVIRON["A"] && $t > 0 { s += $t; n++ } END { if (n) printf "%d", s / n; else print 0 }' "$OUT.results"; }
-grp_best() { # grp_best yt|dc ПОЛЕ_ВРЕМЕНИ ОТКРЫЛА_ОБЩАЯ ОБЩАЯ -> своя или пусто
-    local b a m g
-    b=$(pick "$1"); [ -n "$b" ] || return 0
-    a=$(echo "$b" | cut -d'|' -f4-)
-    m=$(grp_ms "$a" "$2"); g=$(grp_ms "$4" "$2")
-    if [ "${b%%"|"*}" -gt "$3" ] || { [ "${b%%"|"*}" = "$3" ] && [ "$a" != "$4" ] && [ "$m" -gt 0 ] && [ $((m * 5)) -lt $((g * 4)) ]; }; then
-        echo "$a"
-    fi
-}
-BG=$(pick gen)
-BEST=""; BEST_YT=""; BEST_DC=""
-if [ -n "$BG" ]; then
-    ga=$(echo "$BG" | cut -d'|' -f4-)
-    BEST="${BG%%"|"*}|$ga"                         # "открыла|аргументы" (остальные сайты)
-    gy=$(echo "$BG" | cut -d'|' -f2)               # сколько YouTube открывает общая
-    gd=$(echo "$BG" | cut -d'|' -f3)               # и сколько Discord
-    [ "$NBY" -gt 0 ] && [ "$ENG" != nfqws2 ] && BEST_YT=$(grp_best yt 8 "$gy" "$ga")
-    [ "$NBD" -gt 0 ] && [ "$ENG" != nfqws2 ] && BEST_DC=$(grp_best dc 9 "$gd" "$ga")
-fi
+BEST=$(pick)
 if [ "$PERNET" = "1" ] && [ -n "$BEST" ]; then
     if [ -z "${NETID%%"|"*}" ]; then
         MSG="не понял, что за сеть — стратегия не запомнена, примени вручную"
@@ -1577,21 +1300,11 @@ if [ "$PERNET" = "1" ] && [ -n "$BEST" ]; then
     elif [ "$(sh "$ZDIR/netid.sh" "$WAN" 2>/dev/null | head -1)" != "$NETID" ]; then
         MSG="сеть сменилась во время подбора — не запоминаю"
     else
-        if [ -n "$BEST_YT$BEST_DC" ]; then
-            how="остальные ${BEST%%"|"*} из $((NB - NBY - NBD))${BEST_YT:+, YouTube — своя}${BEST_DC:+, Discord — своя}"
-        elif [ "$ENG" = nfqws2 ]; then
-            how="открыла ${BEST%%"|"*} из $NB"   # у nfqws2 в первом поле уже все закрытые сайты
-        else
-            how="открыла $((${BEST%%"|"*} + gy + gd)) из $NB"
-        fi
-        if [ "$ENG" = nfqws2 ]; then
-            _b="${BEST#*"|"}"
-            r=$(sh "$MODDIR/webctl.sh" znet2-set "${_b#z2:}" "подбор: $how" 2>/dev/null)
-        else
-            r=$(sh "$MODDIR/webctl.sh" znet-set custom "${BEST#*"|"}" "подбор: $how" "$(own_arg "$BEST_YT" "$YT_RE")" "$(own_arg "$BEST_DC" "$DC_RE")" 2>/dev/null)
-        fi
+        how="открыла ${BEST%%"|"*} из $NB"
+        _b="${BEST#*"|"}"
+        r=$(sh "$MODDIR/webctl.sh" znet2-set "${_b#z2:}" "подбор: $how" 2>/dev/null)
         case "$r" in
-            OK*) MSG="лучшая$([ "$ENG" = nfqws2 ] && echo " (${BEST#*"|z2:"})") запомнена для сети «${NETID#*"|"}» ($how)" ;;
+            OK*) MSG="лучшая (${_b#z2:}) запомнена для сети «${NETID#*"|"}» ($how)" ;;
             *)   MSG="не удалось запомнить: ${r#ERR }" ;;
         esac
     fi
@@ -1602,7 +1315,7 @@ fi
 # История подборов сети (04.12): ТСПУ меняется от часа к часу (04.12: все сайты открыли 21–49 стратегий из 73 в разных
 # подборах), один подбор — снимок. Пишем быстрый (полный) проход: в нём у всех стратегий одна попытка на сайт —
 # сравнение честное. Только общий подбор nfqws2 по кнопке на своём наборе сайтов и той же сети: у сторожа подбор
-# обрывается на первой подошедшей, у групп и ручных сайтов другой набор. Храним 5 последних на сеть
+# обрывается на первой подошедшей, у ручных сайтов другой набор. Храним 5 последних на сеть
 hist_save() {
     local k="${NETID%%"|"*}" t
     [ -n "$k" ] || return 0
@@ -1616,7 +1329,7 @@ hist_save() {
             print ENVIRON["K"] "|" ENVIRON["T"] "|" substr($5, 4) "|" $1 "|" $2 "|" $3 "|" $4 "|" $7 }' "$OUT.results"
     } > "$ZSCANH.tmp" && chmod 600 "$ZSCANH.tmp" && mv -f "$ZSCANH.tmp" "$ZSCANH"
 }
-if [ "$ENG" = nfqws2 ] && [ -z "$GRP" ] && [ -z "$SITES_ARG" ] && [ "$MODE0" != check ] && \
+if [ -z "$SITES_ARG" ] && [ "$MODE0" != check ] && \
    { [ "$MODE" = quick ] || [ "$MODE" = full ]; } && \
    [ "$(sh "$ZDIR/netid.sh" "$WAN" 2>/dev/null | head -1)" = "$NETID" ]; then
     hist_save

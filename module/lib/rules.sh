@@ -140,8 +140,9 @@ restore_hw_offload() {
 guard_apply() {
     local mode="$1"; shift
     local ifaces="$*" iface
-    [ "$KILL_SWITCH" = "1" ] || return 0
-    [ -z "$ifaces" ] && return 0
+    # yt_race_t_cut: раздача идёт в VPN или под запрет, а гонки ей ходят напрямую и мимо FORWARD. Сразу после правил
+    # FORWARD, а не до них: снятие гонок занимает до секунды, и kill-switch вставал бы на столько же позже
+    if [ "$KILL_SWITCH" != "1" ] || [ -z "$ifaces" ]; then yt_race_t_cut; return 0; fi
 
     # Цепочка и хук (первым в FORWARD) — одной транзакцией iptables-restore.
     # Раньше -F, -A, -D хука и -I шли по отдельности: при занятом xtables
@@ -183,8 +184,10 @@ guard_apply() {
         [ "$ok" = "1" ] || {
             # занят xtables lock и т.п. — не делать вид, что kill-switch стоит
             log "ERROR: Kill-switch: цепочка или хук FORWARD -> $CHAIN_GUARD не встали ($mode [$ifaces])"
+            yt_race_t_cut
             return 1; }
     fi
+    yt_race_t_cut
 
     # DNS к самому телефону. В armed его ловит DNAT в DNS VPN, а в hard
     # (пересборка / VPN не поднят) DNAT снят, и запросы клиента уходили
@@ -205,6 +208,12 @@ guard_apply() {
     [ "$GUARD_STATE" != "$mode" ] && log "Kill-switch: $mode [$ifaces]"
     GUARD_STATE="$mode"
     return 0
+}
+
+# kill-switch оставлен на перезапуск (или убитым демоном), а cleanup_all_rules снял запрет IPv6 раздачи — вернуть его до первой пересборки
+guard_left_v6() {
+    $iptables -C FORWARD -j "$CHAIN_GUARD" 2>/dev/null || return 0
+    $ip6tables -C FORWARD -j DROP 2>/dev/null || $ip6tables -I FORWARD -j DROP 2>/dev/null
 }
 
 # IPv6 DROP раздачи на месте; пропал — вернуть (VPN и blocked)
@@ -308,6 +317,7 @@ cleanup_all_rules() {
     # отбой гео-имён отката (lib/dns.sh): пересборка поставит снова, если откат ещё идёт; на старте — от убитого демона
     dns_geo_block_off
     dns_meta_fix_off
+    yt_race_t_off       # гонки раздаче: цикл поставит снова, если раздача напрямую
 
     # Восстанавливаем оригинальный MTU перед сбросом
     # только тому же tun: если VPN-приложение пересоздало tun0 (смена
@@ -458,6 +468,8 @@ setup_direct_rules() {
     local tether_ifaces="$*"
     log "Setup DIRECT mode for: [$tether_ifaces]"
 
+    # shellcheck disable=SC2086
+    [ -n "$tether_ifaces" ] && dns_hold_on $tether_ifaces     # снимет apply_dns_mode, как встанет dnsproxy
     cleanup_all_rules
     clear_rules_file
 
@@ -474,6 +486,7 @@ setup_direct_rules() {
     # соединений не доходят; RST — первым
     stealth_hook_top
     yt_rst_hook_top
+    warp_sni_hook_top
 
     if [ -z "$tether_ifaces" ]; then
         apply_dns_mode direct ""
@@ -486,6 +499,7 @@ setup_direct_rules() {
     apply_advanced_speed_tweaks
     
     apply_dns_mode direct "$(direct_dns_servers)" $tether_ifaces
+    dns_hold_off        # dnsproxy не поднялся — обычный DNS, как и раньше
     
     CURRENT_MSS=0
     MSS_METHOD="none"
@@ -659,6 +673,7 @@ $ip link set dev "$TUN_NAME" mtu "$tun_mtu" 2>/dev/null && \
 
     local vpn_dns=$(get_vpn_dns)
     apply_dns_mode vpn "$vpn_dns" $tether_ifaces
+    dns_hold_off        # мог остаться от перезапуска (cleanup_on_exit)
 
     # IPv6 уже заблокирован в начале функции, здесь только подтверждаем хук
     $ip6tables -C FORWARD -j DROP 2>/dev/null || $ip6tables -I FORWARD -j DROP 2>/dev/null
@@ -747,6 +762,7 @@ apply_state() {
         if [ $VPN_DOWN_COUNT -lt 3 ] && [ "$FORCE_UPDATE" -eq 0 ]; then
             log "VPN down transient (count=$VPN_DOWN_COUNT), держу правила"
             guard_apply hard $tether_ifaces
+            warp_vpn_lost
             return 0
         fi
         log "VPN действительно упал ($VPN_DOWN_COUNT промахов подряд)"
@@ -779,6 +795,7 @@ apply_state() {
     fi
 
     if ! $vpn_active; then
+        [ "$LAST_VPN_ACTIVE" = true ] && warp_vpn_lost
         if is_vpn_tether_enabled && [ "$KILL_SWITCH" = "1" ] && \
            [ "$KILL_SWITCH_STRICT" = "1" ] && [ -n "$tether_ifaces" ]; then
             if [ "$VPN_TETHER_MODE" != "blocked" ] || \
@@ -849,7 +866,7 @@ apply_state() {
 
 # Чужая очередь NFQUEUE в mangle (07.11: модуль nfqttl у юзера, OnePlus 6T). Его программа
 # получает каждый пакет, а TCP выбрасывает и шлёт своей копией через raw-сокет от root:
-# обход её не видит (nfqws пропускает root), метки Opera и WARP теряются, IPv6 он режет.
+# обход её не видит (nfqws пропускает root), метки Firefox VPN и WARP теряются, IPv6 он режет.
 # Ищем по правилам, а не по имени модуля; наши очереди — 200 (nfqws), 202–204 (проверки), 205 (TTL раздачи, raw),
 # 206 (порт Telegram по IPv6, warp_tg6p_*).
 NFQ_RIVALS=""
@@ -874,6 +891,6 @@ nfq_rivals_check() {
     NFQ_RIVALS="$out"
     [ "$NFQ_RIVALS" = "$NFQ_RIVALS_LOGGED" ] && return 0
     NFQ_RIVALS_LOGGED="$NFQ_RIVALS"
-    [ -n "$NFQ_RIVALS" ] && log "WARNING: весь трафик забирает себе чужая программа через NFQUEUE ($NFQ_RIVALS): с ней не работают обход, Opera и WARP. Выключите этот модуль; TTL раздачи умеет «Скрытие раздачи»"
+    [ -n "$NFQ_RIVALS" ] && log "WARNING: весь трафик забирает себе чужая программа через NFQUEUE ($NFQ_RIVALS): с ней не работают обход, Firefox VPN и WARP. Выключите этот модуль; TTL раздачи умеет «Скрытие раздачи»"
     phone_status_refresh
 }

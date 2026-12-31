@@ -113,7 +113,7 @@ update_status() {
     # action.sh: он собирает из них понятный человеку текст.
     local vpn_up=0 up_host
     vpn_up_now && vpn_up=1
-    [ "$ZAPRET_ENGINE_RUN" = nfqws2 ] && zapret2_gfake_upd
+    [ -n "$ZAPRET_ARGS_RUN" ] && zapret2_gfake_upd
     up_host=$(echo "${DNS_ALT_UPS:-$DNS_UPSTREAMS}" | awk '{print $1}' | sed -E 's#^[a-z0-9]+://##; s#[/:].*##')
     {
         printf '%s\n%s\n' "$status_line" "$ifaces"
@@ -123,12 +123,17 @@ update_status() {
         echo "vpn_up=$vpn_up"
         echo "dns_state=$DNS_STATE"
         echo "dns_degraded=$DNS_DEGRADED"
+        echo "dns_wifi=$DNS_WIFI_BAD"
         echo "dns_alt=$([ -n "$DNS_ALT_UPS" ] && echo 1 || echo 0)"
         echo "ggc=$([ -n "$GGC_STATE" ] && echo on || echo off)"
         echo "yt_dead=$([ "$YT_DEAD_STATE" = on ] && echo on || echo off)"
         # сколько застрявших видеосоединений порвано (yt_retry_hits) и запросов без ответа
         [ "$YT_DEAD_STATE" = on ] && echo "yt_retry_kills=$YT_RETRY_KILLS" && echo "yt_retry_rsts=$YT_RETRY_RSTS" && echo "yt_req_kills=$YT_REQ_KILLS" && echo "yt_idle_kills=$YT_IDLE_KILLS" && echo "yt_pokes=$YT_POKES"
         yt_ramp_on && echo "yt_ramp=$YT_RAMP_N"
+        [ "$YT_RACE" = 1 ] && echo "yt_race=$YT_RACE_STATE"
+        [ "$YT_QRACE" = 1 ] && echo "yt_qrace=$YT_QRACE_STATE"
+        [ "$YT_RACE_TETHER" = 1 ] && echo "yt_race_t=$YT_RACE_T_STATE"
+        [ "$META_SWAP" = 1 ] && echo "meta_swap=${META_SWAP_STATE}${META_SWAP_LAST:+ $META_SWAP_LAST}"
         [ "$YT_DEAD_STATE" = on ] && echo "yt_front=$YT_FRONT_N"
         echo "zwd=$ZAPRET_WATCHDOG"
         echo "pause=$VT_PAUSE"
@@ -138,6 +143,10 @@ update_status() {
         echo "ttl_foreign=$(stealth_foreign)"
         echo "stealth_rivals=$STEALTH_RIVALS"
         echo "nfq_rivals=$NFQ_RIVALS"
+        [ -s "$YT_GPROBE_FILE" ] && echo "gprobe=$(cat "$YT_GPROBE_FILE")"
+        [ "${YT_QWAVE_UNTIL:-0}" -gt "$(date +%s)" ] && echo "qwave=1" && echo "qwave_adg=$YT_QWAVE_ADG"
+        echo "ipwave=$IPW_ON"
+        echo "yt_cache=$YT_OC_V"
         echo "stealth_rival_rules=$STEALTH_RIVAL_RULES"
         echo "phone_dns=$PHONE_DNS_ON"
         echo "dns_phone_enabled=$DNS_PHONE"
@@ -147,6 +156,11 @@ update_status() {
         # основной — тот же гео-DoH): файл стоит, только пока он в аргументах dnsproxy (ревью 17.11)
         echo "dns_geo=$(case "$DNSPROXY_SIG" in "direct-doh|"*|"vpn-geo|"*)
             if [ "$DNS_GEO_OFF" = 1 ]; then echo off; elif [ -s "$DNS_GEO_FILE" ]; then dns_hosts_of $DNS_GEO_ACT; fi ;; esac)"
+        # раскладка: серверов|сервисов с прокси|всего; список серверов — кнопке «Обновить» (webctl geolist-update)
+        case "$DNSPROXY_SIG" in "direct-doh|"*|"vpn-geo|"*) if [ -s "$DNS_GEO_FILE" ] && [ "$DNS_GEO_OFF" != 1 ]; then
+            echo "dns_geo_ups=$(echo $DNS_GEO_UPSTREAMS)"
+            dns_geo_map_valid && echo "dns_geo_map=$(grep -v '^[#-]' "$DNS_GEO_MAP_FILE" | cut -d'|' -f1 | sort -u | grep -c .)$(sed -n '1s/^[^|]*//p' "$DNS_GEO_MAP_FILE")"
+        fi ;; esac
         echo "kill_switch=$KILL_SWITCH"
         echo "mtu=$tun0_mtu"
         echo "mss=$CURRENT_MSS"
@@ -158,18 +172,12 @@ update_status() {
         echo "curl_src=$CURL_SRC"
         echo "zapret_auto=$(cat "$ZAPRET_LIST_AUTO" 2>/dev/null | grep -c '[a-z0-9]')"
         echo "zapret_per_net=$ZAPRET_PER_NET"
-        echo "zapret_engine=$ZAPRET_ENGINE_RUN"
         # стратегия nfqws2, которой он запущен (имя файла; нет файла — vt_soft_crck), и свои приёмы
-        [ "$ZAPRET_ENGINE_RUN" = nfqws2 ] && echo "zapret2_strategy=$(basename "$(zapret2_strat_file)" .conf)$([ -n "$ZAPRET2_ARGS" ] && echo +)"
-        [ "$ZAPRET_ENGINE_RUN" = nfqws2 ] && echo "zapret2_src=$ZAPRET2_NET_SRC"
-        [ "$ZAPRET_ENGINE_RUN" = nfqws2 ] && echo "zapret2_gfake=$Z2_GF"
-        [ "$ZAPRET_ENGINE_RUN" = nfqws2 ] && echo "zapret2_ts=$Z2_TS"
-        echo "zapret_strategy=$ZAPRET_EFF_STRATEGY"
-        echo "zapret_eff_args=$ZAPRET_EFF_ARGS"
-        echo "zapret_eff_yt=$ZAPRET_EFF_YT"
-        echo "zapret_eff_dc=$ZAPRET_EFF_DC"
+        [ -n "$ZAPRET_ARGS_RUN" ] && echo "zapret2_strategy=$(basename "$(zapret2_strat_file)" .conf)$([ -n "$ZAPRET2_ARGS" ] && echo +)"
+        [ -n "$ZAPRET_ARGS_RUN" ] && echo "zapret2_src=$ZAPRET2_NET_SRC"
+        [ -n "$ZAPRET_ARGS_RUN" ] && echo "zapret2_gfake=$Z2_GF"
+        [ -n "$ZAPRET_ARGS_RUN" ] && echo "zapret2_ts=$Z2_TS"
         echo "zapret_alt_n=$ZAPRET_ALT_N"
-        echo "zapret_src=$ZAPRET_NET_SRC"
         echo "net_key=$NET_KEY"
         echo "net_label=$NET_LABEL"
         echo "meta_eu=$DNS_META_EU"
@@ -178,17 +186,25 @@ update_status() {
         echo "wan=$LAST_WAN_IFACE"
         echo "opera=$([ "$OPERA_ENABLE" = 1 ] && echo "$OPERA_STATE" || echo disabled)"
         echo "opera_endpoint=$OPERA_ENDPOINT"
-        echo "opera_country=${OPERA_CUR_COUNTRY:-$OPERA_COUNTRY}"
+        echo "opera_proto=$OPERA_PROTO"
+        echo "opera_country=${OPERA_CUR_COUNTRY:-$OPERA_FX_COUNTRY}"
         echo "opera_colo=$OPERA_COLO"
         echo "opera_loc=$OPERA_LOC"
         echo "opera_err=$OPERA_ERR"
         echo "opera_ips=$OPERA_NETS"
         echo "opera_skip=${OPERA_DOM_SKIP:-0}"
-        echo "warp=$([ "$WARP_ENABLE" = 1 ] && echo "$WARP_STATE" || echo disabled)"
+        # «к своему серверу через Firefox VPN»: пока подключается сам Firefox VPN, туннеля ещё нет, но это не «выключен»
+        echo "warp=$(if [ "$WARP_ENABLE" != 1 ]; then echo disabled
+            elif [ "$WARP_STATE" = off ] && [ "$WARP_FX_TS" != 0 ]; then echo starting; else echo "$WARP_STATE"; fi)"
         echo "warp_conf=$WARP_CUR"
         echo "warp_note=$WARP_NOTE"
         echo "warp_colo=$WARP_COLO_UP"
+        echo "warp_geo=$WARP_LOC_UP"
         echo "warp_cf=$WARP_CF"
+        echo "warp_fx=$(warp_fx_on && echo 1 || echo 0)"
+        echo "warp_loc=$WARP_CT_LOC"
+        echo "warp_ct_fx=$([ "$WARP_CT_STEP" = 4 ] && echo 1 || echo 0)"
+        echo "warp_ct_note=$(warp_ct_want && [ "$WARP_CT_STEP" = 0 ] && echo "$WARP_CT_NOTE")"
         echo "warp_mq=$([ -n "$USQUE_BIN" ] && echo 1 || echo 0)"
         echo "warp_mq_via=$([ "$WARP_CUR" = masque ] && echo "$WARP_MQ_VIA")"
         echo "warp_chain=$([ -n "$WARP_CHAIN" ] && echo "$WARP_CH_STATE" || echo off)"

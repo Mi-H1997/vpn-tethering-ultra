@@ -14,6 +14,27 @@ cleanup_dns_redirect() {
     $ip6tables -t nat -X "$CHAIN_DNS6" 2>/dev/null
 }
 
+# Пересборка «напрямую» со своим DNS: правила и kill-switch уже сняты, а перенаправление на dnsproxy ещё не встало — запрос
+# клиента уходил оператору открытым текстом (27.12, 13T с Incy: один на 8.8.4.4 через ~0,03 с после kill-switch). До него
+# DNS раздачи закрыт — и к телефону, и форвард: mangle PREROUTING раньше их обоих. Остальной трафик не ждёт
+dns_hold_on() {   # интерфейсы раздачи
+    local i p
+    [ "$DNS_DIRECT" = doh ] && [ -n "$DNSPROXY_BIN" ] || return 0
+    dns_hold_off
+    $iptables -t mangle -N "$CHAIN_DNS_HOLD" 2>/dev/null
+    for i in "$@"; do
+        for p in udp tcp; do $iptables -t mangle -A "$CHAIN_DNS_HOLD" -i "$i" -p $p --dport 53 -j DROP 2>/dev/null; done
+    done
+    $iptables -t mangle -I PREROUTING 1 -j "$CHAIN_DNS_HOLD" 2>/dev/null
+}
+dns_hold_off() {
+    local _n=0
+    while [ $_n -lt 8 ] && $iptables -t mangle -D PREROUTING -j "$CHAIN_DNS_HOLD" 2>/dev/null; do _n=$((_n + 1)); done
+    $iptables -t mangle -F "$CHAIN_DNS_HOLD" 2>/dev/null
+    $iptables -t mangle -X "$CHAIN_DNS_HOLD" 2>/dev/null
+    return 0
+}
+
 # Старые DNS-потоки раздачи из conntrack — после смены правил DNS. NAT
 # решается на первом пакете потока: запрос, пришедший до новых правил (в
 # окне между flush_conntrack и установкой — 25.10 при выключении VPN, или
@@ -162,7 +183,7 @@ dnsproxy_pids() {
     for f in $(grep -l "$MODULE_DIR/bin/dnsproxy" /proc/[0-9]*/cmdline 2>/dev/null); do
         # только наш экземпляр (наш порт): чужие dnsproxy с этим же бинарём
         # (тесты, второй модуль) не трогаем и не принимаем за свой pid
-        case "$(tr '\0' ' ' 2>/dev/null < "$f")" in
+        case "$(cat "$f" 2>/dev/null | tr '\0' ' ')" in
             "$MODULE_DIR/bin/dnsproxy"*" -p $port "*) f="${f#/proc/}"; echo "${f%/cmdline}" ;;
         esac
     done
@@ -214,6 +235,19 @@ DNSPROXY_META_ON=0
 # с Cloudflare DoH и обычным DNS — «не удалось загрузить». Почему 8.x пропускают, не знаем: решает xAI
 XAI_DOMAINS="x.ai grok.com"
 XAI_UPS_FILE="/data/local/tmp/vpn_tether_xai.ups"
+# Российские имена — у Яндекс DNS (DNS_RU, dnsproxy_start), шифрованно. Сертификат у него GlobalSign — встроенных в
+# dnsproxy корней не хватает, он проходит с SSL_CERT_DIR (хранилище Android, dnsproxy_spawn); 18.12 без него —
+# «unknown authority» (это был стенд без переменной, не сертификат Минцифры). По адресу (в сертификате есть и 77.88.8.8,
+# и 77.88.8.1): с именем dnsproxy спрашивал его у всех DNS_BOOTSTRAP разом, и отменённые сыпались в журнал ошибками
+RU_DOMAINS="ru xn--p1ai su"
+RU_UPSTREAMS="tls://77.88.8.8 tls://77.88.8.1 https://77.88.8.8/dns-query https://77.88.8.1/dns-query"
+RU_UPS_FILE="/data/local/tmp/vpn_tether_ru.ups"
+# Яндекс молчит (dns_ru_check) — строку .ru из dnsproxy убираем: иначе dnsproxy перебирал бы 4 его адреса по очереди (DoT
+# ждёт подключения 10 с, --timeout на это не действует, DoH 3 с) и до запасных доходил через ~26 с на каждое новое имя —
+# у Android запрос к тому времени уже сдался (стенд 19.12 с мёртвыми адресами: 29 с, затем «using fallback»)
+DNS_RU_DOWN=0           # 1 — Яндекс не ответил, .ru через основной DoH
+DNS_RU_TS=0             # время последней проверки; 0 — проверить в ближайший проход (в журнале dnsproxy ошибки Яндекса)
+DNS_RU_OKS=0            # ответов подряд, пока DNS_RU_DOWN=1 (вернуть строку — после двух)
 
 meta_eu_stop() {
     local pid
@@ -227,11 +261,30 @@ meta_eu_stop() {
 # основного (dns_try_alt) — да, но после обычных: тогда молчат все обычные
 dns_not_geo() { local u; for u in "$@"; do case " $DNS_GEO_UPSTREAMS " in *" $u "*) ;; *) echo "$u" ;; esac; done; }
 
+# Серверы -> аргументы -u. Один dns.google — оба его адреса сразу, первый ответ (--upstream-mode=parallel). dnsproxy пробует
+# адреса имени по возрастанию, 8.8.4.4 всегда первым, и молчит он — запросы ждут до 9 с, хотя 8.8.8.8 жив. 24.12 YOTA,
+# 18:02–18:06: 8.8.4.4 — TLS 6 из 22 (с обходом, без него и без имени), 8.8.8.8 — 21 из 21. Два -u в обычном режиме не лечат
+# (часть запросов по 9 с), сразу — 25 из 25 за 0,5 с (measurements/2026-12-24-dnsproxy). Режим общий на весь dnsproxy: Яндекс
+# (.ru) тоже спрашивает все свои адреса сразу. Несколько серверов (свой список, VPN) — как раньше: ответы бы смешались
+DNS_G_URL="https://dns.google/dns-query"
+dns_ups_args() {
+    local u
+    [ "$*" = "$DNS_G_URL" ] && { echo "--upstream-mode=parallel -u https://8.8.8.8/dns-query -u https://8.8.4.4/dns-query"; return; }
+    for u in "$@"; do echo "-u $u"; done | tr '\n' ' '
+}
+
+# журнал dnsproxy со stdin -> G: не ответили оба адреса Google, Y: не ответил адрес Яндекса (параллельный режим)
+dns_par_dead() {
+    grep "ERROR response received addr=https://" | grep -v 'context canceled"$' | \
+        grep -oE 'addr=https://(8\.8\.8\.8|8\.8\.4\.4|77\.88\.8\.[18]):' | sort -u | tr '\n' ' ' | \
+        sed -E 's/.*8\.8\.4\.4:.*8\.8\.8\.8:/G&/; s/77\.88/Y&/'
+}
+
 meta_eu_start() {
     local args u i
     meta_eu_stop
     args="-l 127.0.0.1 -p $META_EU_PORT --edns --edns-addr=$DNS_META_ECS --timeout=3s --refuse-any"
-    for u in $DNS_META_UPSTREAMS; do args="$args -u $u"; done
+    args="$args $(dns_ups_args $DNS_META_UPSTREAMS)"
     for u in $(dns_not_geo $DNS_FALLBACKS); do args="$args -f $u"; done
     for u in $DNS_BOOTSTRAP $DNS_BOOTSTRAP_ENC; do args="$args -b $u"; done
     : > "$META_EU_LOG"
@@ -275,7 +328,7 @@ dnsproxy_exempt() {   # [force] — без него не чаще раза в ~1
     want="-A OUTPUT -m owner --gid-owner $DNSPROXY_GID -j RETURN"
     for t in "$iptables" "$ip6tables"; do
         # проверки демона (CHECK_GID) — тоже мимо AdGuard: в первых трёх правилах (выше перехода AdGuard, его он ставит
-        # и сверху; первое место у dnsproxy, второе-третье — у Opera, opera_exempt), иначе — заново наверх
+        # и сверху; первое место у dnsproxy, второе-третье — у vtfox, opera_exempt), иначе — заново наверх
         if ! $t -t nat -S OUTPUT 2>/dev/null | sed -n '2,4p' | grep -qxF -- "-A OUTPUT -m owner --gid-owner $CHECK_GID -j RETURN"; then
             local _c=0
             while [ $_c -lt 8 ] && $t -t nat -D OUTPUT -m owner --gid-owner "$CHECK_GID" -j RETURN 2>/dev/null; do _c=$((_c + 1)); done
@@ -419,8 +472,9 @@ dnsproxy_start() {
     # cache-max-ttl: comss отдаёт TTL ~2,5 ч вместо 20-60 с у оригинала (CDN
     # Авито, Google и т.п.) — смена узла CDN доезжала бы до клиентов часами.
     args="-l 0.0.0.0 -p $DNSPROXY_PORT --cache --cache-optimistic --cache-max-ttl=600 --timeout=3s --refuse-any"
-    for u in $ups; do args="$args -u $u"; done
-    local fb
+    local fb g2=""
+    if [ "$tag" = "direct-doh" ]; then args="$args $(dns_ups_args $ups)"; else for u in $ups; do args="$args -u $u"; done; fi
+    case "$args" in *--upstream-mode=parallel*) g2=" (8.8.8.8 и 8.8.4.4 сразу)" ;; esac
     fb=$(dns_not_geo $DNS_FALLBACKS)
     if [ -n "$DNS_ALT_UPS" ] && [ "$ups" = "$DNS_ALT_UPS" ]; then
         # на запасном: остальные запасные и сам основной — его фолбэки
@@ -429,7 +483,11 @@ dnsproxy_start() {
     fi
     # фолбэком не повторяем то, что уже основное (comss есть и в DNS_FALLBACKS)
     local fbl=""
-    for u in $fb; do case " $ups " in *" $u "*) continue ;; esac; fbl="$fbl $u"; done
+    for u in $fb; do
+        case " $ups " in *" $u "*) continue ;; esac
+        [ -n "$g2" ] && [ "$u" = "https://8.8.8.8/dns-query" ] && continue
+        fbl="$fbl $u"
+    done
     for u in $DNS_BOOTSTRAP $DNS_BOOTSTRAP_ENC; do args="$args -b $u"; done
 
     : > "$DNSPROXY_LOG"
@@ -472,9 +530,9 @@ dnsproxy_start() {
                 fi
                 u=$(dns_geo_names)
                 if [ -n "$DNS_GEO_ACT" ] && [ -n "$u" ] && [ "$ups" != "$DNS_GEO_ACT" ]; then
-                    printf '[/%s/]%s\n' "$u" "$DNS_GEO_ACT" > "$DNS_GEO_FILE"
+                    dns_geo_lines "$DNS_GEO_ACT" > "$DNS_GEO_FILE"
                     args="$args -u $DNS_GEO_FILE"
-                    meta="$meta + гео ($(echo "$u" | tr '/' '\n' | grep -c .) имён) через $(dns_hosts_of $DNS_GEO_ACT)"
+                    meta="$meta + гео ($(echo "$u" | tr '/' '\n' | grep -c .) имён) через $(dns_hosts_of $(sed 's/^.*\]//' "$DNS_GEO_FILE"))"
                 fi
             elif [ "$DNS_GEO_STRICT" = 1 ] && [ -n "$DNS_GEO_UPSTREAMS" ]; then
                 # молчат все гео-DoH, строгий режим: гео-имена — на закрытый локальный порт (UDP 9: ICMP «порт закрыт»
@@ -507,12 +565,34 @@ dnsproxy_start() {
         meta="$meta + Grok через dns.google"
     fi
 
+    # .ru, .рф, .su — у Яндекс DNS (DNS_RU), только без VPN: у публичных DoH платёжные страницы банков бывают «без адреса»
+    rm -f "$RU_UPS_FILE"
+    if [ "$DNS_RU" = 1 ] && [ "$DNS_RU_DOWN" != 1 ] && [ "$tag" = "direct-doh" ]; then
+        printf '[/%s/]%s\n' "$(echo $RU_DOMAINS | tr ' ' '/')" "$RU_UPSTREAMS" > "$RU_UPS_FILE"
+        args="$args -u $RU_UPS_FILE"
+        meta="$meta + .ru через Яндекс DNS"
+    fi
+
     # веб-Telegram через WARP: имена с 149.154.167.99 (через WARP молчит) — на
     # живой фронтенд 149.154.167.220 (warp/telegram-web-hosts.txt, 30.10)
     local tgw="$MODULE_DIR/warp/telegram-web-hosts.txt"
     if [ "$tag" = "direct-doh" ] && [ "$WARP_ENABLE" = "1" ] && [ "$WARP_TELEGRAM" = "1" ] && [ -f "$tgw" ]; then
         args="$args --hosts-file-enabled --hosts-files=$tgw"
         meta="$meta + веб-Telegram на 149.154.167.220"
+    fi
+
+    # WhatsApp и картинки Instagram на YOTA: адреса, закрытые ТСПУ, — на живые (dns/yota-alt.txt, yalt_tick). Только YOTA:
+    # у других операторов эти адреса не проверены. Сеть спрашиваем здесь: NET_KEY при запуске и смене WAN ещё прежний;
+    # netid.sh не быстрый — только если YOTA есть среди SIM (getprop)
+    DNS_YALT_ON=0
+    if [ "$tag" = "direct-doh" ] && [ "$DNS_META_EU" = "1" ] && [ -f "$DNS_YALT_LIST" ] && [ -n "$LAST_WAN_IFACE" ] && \
+        getprop | grep -q '^\[gsm\.\(sim\.\)*operator\.numeric\]:.*25011'; then
+        case "$(sh "$ZAPRET_NETID" "$LAST_WAN_IFACE" 2>/dev/null | head -1)" in "mobile:25011|"*)
+            DNS_YALT_ON=1
+            yalt_hosts > "$DNS_YALT_RUN.tmp" && mv "$DNS_YALT_RUN.tmp" "$DNS_YALT_RUN"
+            args="$args --hosts-file-enabled --hosts-files=$DNS_YALT_RUN"
+            meta="$meta + адреса Meta: $(awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $1 }' "$DNS_YALT_RUN")" ;;
+        esac
     fi
 
     dnsproxy_spawn "$args" "$DNSPROXY_LOG"
@@ -526,7 +606,7 @@ dnsproxy_start() {
         if [ -n "$u" ] && udp_listening "$DNSPROXY_PORT"; then
             DNSPROXY_SIG="$sig"
             DNSPROXY_STARTED_ROUTE="$route_now"
-            log "dnsproxy запущен (pid $u, gid $([ "$DNSPROXY_SU_G" = 1 ] && echo "${DNSPROXY_GID:-0}" || echo 0)$([ "$DNSPROXY_SU_G" = 1 ] && [ "$SUG_CMD" != "su -g" ] && echo ' через vtgid'), $tag): $ups$meta"
+            log "dnsproxy запущен (pid $u, gid $([ "$DNSPROXY_SU_G" = 1 ] && echo "${DNSPROXY_GID:-0}" || echo 0)$([ "$DNSPROXY_SU_G" = 1 ] && [ "$SUG_CMD" != "su -g" ] && echo ' через vtgid'), $tag): $ups$g2$meta"
             return 0
         fi
         i=$((i + 1))
@@ -627,6 +707,7 @@ apply_dns_mode() {
         # (= DNS оператора). Не прошла — setup_dns_redirect ниже его заменит.
         if dnsproxy_start "$mode-$want" $ups; then
             dns_redirect_to_proxy $ifaces
+            dns_hold_off        # до проверки апстрима: она бывает долгой
             DNS_STATE="dnsproxy $want"
             DNS_STATE_MODE="$mode"
             DNS_STATE_IFACES="$ifaces"
@@ -636,7 +717,10 @@ apply_dns_mode() {
             # открывает TLS (через обход), на смене настроек ещё и правила пересобираются — 12.12 23:52 dns.google
             # не уложился в 4 с через 8 с после старта, ушли на cloudflare-dns.com, через минуту вернулись (Kubarev:
             # «пугает откатом на запасной»). Мёртвый апстрим так стоит лишь +4 с
-            if dnsproxy_probe_cold || dnsproxy_probe_cold || dns_try_alt "проверка при настройке"; then
+            if dnsproxy_probe_cold || dnsproxy_probe_cold; then
+                DNS_DEGRADED=0
+                dns_wifi_ok
+            elif dns_wifi_hold "проверка при настройке" || dns_try_alt "проверка при настройке"; then
                 DNS_DEGRADED=0
             else
                 dns_degrade "проверка при настройке"
@@ -956,7 +1040,9 @@ dns_route_changed() {
     # на cloudflare, пока DNS не выключили и не включили. Теперь: гео — через минуту (dns_geo_check), основной — после
     # двух удачных проверок (dns_alt_recheck), запасные снова проверяются curl-ом
     [ "$DNS_GEO_OFF" = 1 ] && DNS_GEO_LAST=0
-    [ -n "$DNS_ALT_UPS" ] && { DNS_ALT_SINCE=0; DNS_ALT_SCAN_DEAD=0; }
+    [ -n "$DNS_ALT_UPS" ] && DNS_ALT_SINCE=0
+    # и когда запасные молчали все (DNS_ALT_UPS пуст): в паузе их теперь не пробуем вовсе
+    DNS_ALT_SCAN_DEAD=0
     [ "$DNS_DEGRADED" = "1" ] && DNS_FAST_RECHECK=1
 }
 
@@ -1058,6 +1144,46 @@ dns_operator_dead() {
 
 dns_hosts_of() { echo $* | sed -E 's#[a-z0-9]+://([^/: ]+)[^ ]*#\1#g'; }
 
+# DoH молчит, а телефон на слабом Wi-Fi (25.12, 2,4 ГГц, сигнал −65…−69): пинг до роутера 1,5 с или потери 33–66 %,
+# DNS роутера при этом изредка отвечал — «сети нет» не срабатывало, и за минуту модуль перебрал Google, Cloudflare и Quad9
+# и ушёл к оператору. Другой сервер тут не поможет: 0 = теряется ещё до роутера, DNS не трогаем (как «сети нет»).
+# Роутер не ответил ни на один пинг — может, он вообще не отвечает: не знаем, 1. Дольше 3 мин не ждём (вдруг при
+# плохом Wi-Fi закрыт и сам DoH) — дальше как обычно, пока DoH хоть раз не ответит. Около 3 с, только когда DoH уже молчит
+dns_wifi_hold() {   # причина
+    local rt dev gw out loss rtt now
+    now=$(date +%s)
+    if [ "$DNS_STATE_MODE" != "vpn" ]; then
+        rt=$($ip route get 1.1.1.1 2>/dev/null | head -n 1)
+        case "$rt" in
+            *" via "*" dev wlan"*)
+                gw="${rt#* via }"; gw="${gw%% *}"; dev="${rt#* dev }"; dev="${dev%% *}"
+                [ "$DNS_WIFI_KEY" = "$dev|$gw" ] || { DNS_WIFI_KEY="$dev|$gw"; DNS_WIFI_TS=0; }
+                if [ "$DNS_WIFI_TS" = 0 ] || [ $((now - DNS_WIFI_TS)) -lt 180 ]; then
+                    out=$(ping -c 10 -i 0.2 -w 3 -I "$dev" "$gw" 2>/dev/null)
+                    loss=$(printf '%s\n' "$out" | sed -n 's/.*[ ,]\([0-9][0-9]*\)[.0-9]*% packet loss.*/\1/p')
+                    rtt=$(printf '%s\n' "$out" | sed -n '/min\/avg/s/.*= *[0-9.]*\/\([0-9]*\).*/\1/p')
+                    if [ -n "$loss" ] && [ "$loss" -lt 100 ] && { [ "$loss" -ge 30 ] || [ "${rtt:-0}" -ge 400 ]; }; then
+                        [ "$DNS_WIFI_TS" != 0 ] || DNS_WIFI_TS=$now
+                        DNS_NONET=1; DNS_NONET_TS=$now
+                        if [ "$DNS_WIFI_BAD" != 1 ]; then
+                            log "Слабый Wi-Fi: до роутера $gw теряется ${loss}% пакетов, пинг ${rtt:-?} мс — DoH молчит из-за этого ($1), DNS не трогаю"
+                            DNS_WIFI_BAD=1; phone_status_refresh
+                        fi
+                        return 0
+                    fi
+                fi ;;
+        esac
+    fi
+    [ "$DNS_WIFI_BAD" = 1 ] && { DNS_WIFI_BAD=0; phone_status_refresh; }
+    return 1
+}
+# DoH ответил — ожидание сначала
+dns_wifi_ok() {
+    DNS_WIFI_TS=0
+    [ "$DNS_WIFI_BAD" = 1 ] || return 0
+    DNS_WIFI_BAD=0; phone_status_refresh
+}
+
 dns_try_alt() {     # 0 = перешли на запасной DoH и он отвечает
     local why="$1" cur="$DNS_ALT_UPS" cands c t i j=0 n=0 st ok="" now t0 pids="" d="/data/local/tmp/vpn_tether_alt.$$"
     [ -n "$DNS_FALLBACKS$DNS_GEO_UPSTREAMS" ] || return 1
@@ -1073,14 +1199,14 @@ dns_try_alt() {     # 0 = перешли на запасной DoH и он от�
     # проверяем curl-ом параллельно и ждём, пока не станет известен первый
     # живой по порядку (до ~5 с). Не поднялся на нём dnsproxy — следующий
     # живой по curl (к этому времени проверки закончились), не больше двух
-    # попыток. Не ответил никто — 5 мин без проверки curl-ом (белые списки:
-    # откат проверяется раз в 30 с) и первый по списку, как раньше.
+    # попыток. Не ответил никто — dnsproxy не трогаем, проверка снова в следующем круге отката
+    # (раз в ~40 с; 35 с — чтобы не в быстрой перепроверке после смены сети).
     # за обычными запасными — гео-DoH (17.11): молчат все обычные (ограничения сети) — у них больше шансов, чем
     # у оператора, даже с их прокси для Google. Гео-DoH из DNS_FALLBACKS — тоже здесь, после обычных (18.11)
     cands=$(for c in $(dns_not_geo $DNS_FALLBACKS) $DNS_GEO_UPSTREAMS; do case " $DNS_UPSTREAMS $cur " in *" $c "*) ;; *) echo "$c" ;; esac; done | awk '!s[$0]++')
     [ -n "$cands" ] || return 1
     now=$(date +%s)
-    if [ $((now - DNS_ALT_SCAN_DEAD)) -ge 300 ] && command -v curl >/dev/null 2>&1; then
+    if [ $((now - DNS_ALT_SCAN_DEAD)) -ge 35 ] && command -v curl >/dev/null 2>&1; then
         rm -f "$d".*
         i=0
         for c in $cands; do
@@ -1110,7 +1236,9 @@ dns_try_alt() {     # 0 = перешли на запасной DoH и он от�
         done
         [ -n "$ok" ] || DNS_ALT_SCAN_DEAD=$now
     fi
-    [ -n "$ok" ] || for c in $cands; do ok="$c"; break; done
+    # Вслепую первый по списку — только когда проверить нечем. Раньше — и когда curl живых не нашёл: 30.12 в волну YOTA
+    # за 8 мин 6 таких походов на cloudflare-dns.com, все зря — 12 перезапусков dnsproxy, и к оператору на ~8 с позже
+    [ -n "$ok" ] || command -v curl >/dev/null 2>&1 || for c in $cands; do ok="$c"; break; done
     while [ -n "$ok" ] && [ "$n" -lt 2 ]; do
         n=$((n + 1))
         # до dnsproxy_start: по нему он собирает фолбэки запасного
@@ -1139,6 +1267,8 @@ dns_try_alt() {     # 0 = перешли на запасной DoH и он от�
             DNS_ALT_LAST=$now
             DNS_ALT_SINCE=$now
             [ "$early" != 0 ] && DNS_ALT_SINCE=$((now - hold + 60))
+            # молчит Google DoH — что именно у Google молчит (yt_google_probe: HTTPS / QUIC / HTTP / Яндекс)
+            case " $DNS_UPSTREAMS " in *dns.google*) yt_google_probe "DoH dns.google молчит" ;; esac
             DNS_ALT_OKS=0
             phone_status_refresh
             return 0
@@ -1152,8 +1282,9 @@ dns_try_alt() {     # 0 = перешли на запасной DoH и он от�
     done
     dns_alt_reap $pids; rm -f "$d".*
     # curl их видел, а dnsproxy на них не поднялся (фронтенд жив, DoH нет) — тоже
-    # 5 мин без проверки: иначе в откате каждые 30 с снова проверка и два запуска
-    [ -n "$pids" ] && DNS_ALT_SCAN_DEAD=$now
+    # пропускаем круг отката-другой: иначе каждый раз снова проверка и два запуска
+    # (было 5 мин, но тогда в паузе пробовали первого вслепую; теперь — никого, и 5 мин у оператора — много)
+    [ -n "$pids" ] && [ "$n" -gt 0 ] && DNS_ALT_SCAN_DEAD=$((now + 60))
     # запасные тоже молчат — обратно на основной, дальше откат к оператору
     DNS_ALT_UPS=""
     dnsproxy_start "direct-doh" $DNS_UPSTREAMS
@@ -1198,7 +1329,12 @@ dns_doh_alive() {
 }
 
 # Основной DoH отвечает? (первый из DNS_UPSTREAMS)
-dns_primary_alive() { set -- $DNS_UPSTREAMS; dns_doh_alive "$1"; }
+dns_primary_alive() {
+    set -- $DNS_UPSTREAMS
+    # dns.google — хватит любого из двух адресов (dns_ups_args)
+    if [ "$*" = "$DNS_G_URL" ]; then dns_doh_alive https://8.8.8.8/dns-query || dns_doh_alive https://8.8.4.4/dns-query; return; fi
+    dns_doh_alive "$1"
+}
 
 # Гео-DoH отвечает? Не example.com, а имя из гео-списка (по кругу, раз в минуту другое), и живой — только если в
 # ответе есть записи (ANCOUNT, байты 6–7 заголовка DNS > 0). 19.11 YOTA ~17:25–17:31 fuckingspeedtest отдавал
@@ -1241,7 +1377,9 @@ dns_geo_alive() {
 # «[/имена/]адрес», как у Meta). Раньше гео-DoH отвечал на всё и подменял не только ИИ.
 # ============================================================================
 dns_geo_names() {   # -> имена через «/»
-    { [ -f "$DNS_GEO_LIST" ] && grep -v '^#' "$DNS_GEO_LIST"; for u in $DNS_GEO_DOMAINS; do echo "$u"; done; } | \
+    { [ -f "$DNS_GEO_LIST" ] && grep -v '^#' "$DNS_GEO_LIST"
+      [ "$DNS_GEO_AUTO" = 1 ] && [ -s "$DNS_GEO_AUTO_FILE" ] && grep -v '^#' "$DNS_GEO_AUTO_FILE"
+      for u in $DNS_GEO_DOMAINS; do echo "$u"; done; } | \
         awk 'NF && !s[$1]++ { printf "%s%s", (n++ ? "/" : ""), $1 }'
 }
 # Первый живой гео-DoH по порядку (dns_geo_alive: записи в ответе на имя из гео-списка), как dns_try_alt: curl-ом
@@ -1276,13 +1414,13 @@ dns_first_alive() {
     echo "$ok"
 }
 # Адреса chatgpt.com (IPv4, через пробел) у DoH — запрос RFC 8484 от группы dnsproxy; записи A — «0 1 0 1» (тип, класс),
-# TTL, «0 4», адрес. dns_doh_chatgpt <адрес DoH>
+# TTL, «0 4», адрес. dns_doh_chatgpt <адрес DoH> [готовый запрос другого имени]
 dns_doh_chatgpt() {
     local u="$1" ca run="sh -c"
     case "$u" in *\?*) u="$u&" ;; *) u="$u?" ;; esac
     ca=/apex/com.android.conscrypt/cacerts; [ -d "$ca" ] || ca=/system/etc/security/cacerts
     [ "$DNSPROXY_SU_G" = "1" ] && run="$SUG_CMD $DNSPROXY_GID -c"
-    $run "$CURL_BIN -s -m 5 --no-alpn --capath $ca -H 'accept: application/dns-message' '${u}dns=AAABAAABAAAAAAAAB2NoYXRncHQDY29tAAABAAE'" 2>/dev/null | \
+    $run "$CURL_BIN -s -m 5 --no-alpn --capath $ca -H 'accept: application/dns-message' '${u}dns=${2:-AAABAAABAAAAAAAAB2NoYXRncHQDY29tAAABAAE}'" 2>/dev/null | \
         od -An -tu1 | tr -s ' \n' '  ' | \
         awk '{ for (k = 13; k + 13 <= NF; k++) if ($k == 0 && $(k+1) == 1 && $(k+2) == 0 && $(k+3) == 1 && $(k+8) == 0 && $(k+9) == 4) printf "%s%d.%d.%d.%d", (n++ ? " " : ""), $(k+10), $(k+11), $(k+12), $(k+13) }'
 }
@@ -1309,12 +1447,146 @@ dns_geo_ai_ok() {
     case "$code" in ''|000*) return 1 ;; esac
     return 0
 }
+# Gemini через этот гео-DoH — страница или капча? 24.12: через прокси zapret.moe, bezmezhau, pereval и dagami Google
+# отдавал 302 на google.com/sorry (капча: с адреса прокси слишком много запросов), через semqka и magicdns — страницу, а
+# модуль считал живыми все. dns_geo_gemini <адрес DoH> -> 0 страница через прокси, 1 капча, 2 не знаю или прокси нет
+dns_geo_gemini() {
+    local ip r run="sh -c"
+    case "$1" in https://*) ;; *) return 2 ;; esac
+    [ -n "$CURL_BIN" ] || return 2
+    [ "$DNSPROXY_SU_G" = "1" ] && run="$SUG_CMD $DNSPROXY_GID -c"
+    ip=$(dns_doh_chatgpt "$1" AAABAAABAAAAAAAABmdlbWluaQZnb29nbGUDY29tAAABAAE); ip=${ip%% *}
+    case "$ip" in ''|0.*|127.*) return 2 ;; esac
+    # настоящий адрес Google — прокси для Gemini у него нет
+    awk -F/ -v ip="$ip" 'function n(a, p) { split(a, p, "."); return ((p[1] * 256 + p[2]) * 256 + p[3]) * 256 + p[4] }
+        BEGIN { x = n(ip) } /^[0-9]/ { s = 2 ^ (32 - $2); if (int(x / s) == int(n($1) / s)) { f = 1; exit } } END { exit f ? 0 : 1 }' \
+        "$MODULE_DIR/zapret/google-ipv4.txt" 2>/dev/null && return 2
+    r=$($run "$CURL_BIN -sk -o /dev/null -m 8 --resolve gemini.google.com:443:$ip -A 'Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile' -w '%{http_code} %{redirect_url}' https://gemini.google.com/app" 2>/dev/null)
+    case "$r" in ''|000*) return 2 ;; *google.com/sorry*) return 1 ;; esac
+    return 0
+}
+# Раскладка «сервис → гео-DoH, у которого для него есть прокси» (24.12, dns/geolist.sh map): годна, пока собрана для этого
+# же списка серверов. Имена без раскладки (свои, прокси ни у кого, раскладки ещё нет) — у DNS_GEO_ACT, как раньше все
+dns_geo_map_valid() {
+    [ -s "$DNS_GEO_MAP_FILE" ] && [ "$(sed -n '2s/^# ups //p' "$DNS_GEO_MAP_FILE" 2>/dev/null)" = "$(echo $DNS_GEO_UPSTREAMS)" ]
+}
+dns_geo_lines() {   # <адрес для остальных> -> строки «[/имена/]адрес» для dnsproxy
+    { dns_geo_map_valid && grep -v '^[#-]' "$DNS_GEO_MAP_FILE" | sed 's/^/M|/'; dns_geo_names | tr '/' '\n'; } | \
+        awk -F'|' -v act="$1" '$1 == "M" { n = split($5, a, " "); for (i = 1; i <= n; i++) o[a[i]] = $2; next }
+            $1 != "" { u = ($1 in o) ? o[$1] : act; if (!(u in l)) k[++c] = u; l[u] = l[u] "/" $1 }
+            END { for (i = 1; i <= c; i++) printf "[%s/]%s\n", l[k[i]], k[i] }'
+}
+# Сервер из раскладки даёт свои сервисы? Каждый раз другой сервис: адрес у этого DoH и любой ответ сайта через него.
+# dns_geo_srv_ok <адрес DoH>
+dns_geo_srv_ok() {
+    local l ip r run="sh -c"
+    [ "$DNSPROXY_SU_G" = "1" ] && run="$SUG_CMD $DNSPROXY_GID -c"
+    l=$(awk -F'|' -v u="$1" -v k="$(($(date +%s) / 60))" '$1 == u { a[n++] = $2 " " $3 } END { if (n) print a[k % n] }' "$DNS_GEO_MAP_FILE" 2>/dev/null)
+    [ -n "$l" ] || return 0
+    ip=$(dns_doh_chatgpt "$1" "${l#* }"); ip=${ip%% *}; l=${l%% *}
+    [ -n "$ip" ] || return 1
+    r=$($run "$CURL_BIN -sk -o /dev/null -m 8 --resolve $l:443:$ip -w '%{http_code}' https://$l/cdn-cgi/trace" 2>/dev/null)
+    case "$r" in ''|000*) return 1 ;; esac
+    return 0
+}
+# В фоне: сервисы замолчавшего сервера (или один сервис) — на другие. Новый файл подхватит dns_geo_auto_check.
+# Через 3 ч (переезжал один Gemini — через сутки) — раскладка целиком: сервер мог ожить. Уже назначенный срок не
+# отодвигаем: капча у всех серверов звала бы сюда раз в 30 мин, и суточный сбор не наступил бы никогда (ревью 24.12)
+dns_geo_redo() {   # адрес [сервис]
+    local t w=10800
+    t=$(date +%s); DNS_GEO_MNEXT=$((t + 300)); [ -n "$2" ] && w=86400
+    { [ "$DNS_GEO_REMAP" = 0 ] || [ "$DNS_GEO_REMAP" -gt $((t + w)) ]; } && DNS_GEO_REMAP=$((t + w))
+    [ "$DNS_GEO_AUTO_NEXT" -gt "$DNS_GEO_REMAP" ] && DNS_GEO_AUTO_NEXT=$DNS_GEO_REMAP
+    ( r=$(VT_GEO_SITE="$DNS_GEO_AUTO" /system/bin/sh "$MODULE_DIR/dns/geolist.sh" redo "$(echo $DNS_GEO_UPSTREAMS)" "$1" "$2" 2>/dev/null | tail -n 1)
+      case "$r" in
+          OK*) log "DNS: раскладка гео-DoH без $(dns_hosts_of $1)${2:+ для $2}: прокси есть для ${r#OK } сервисов" ;;
+          *)   log "DNS: раскладка гео-DoH не изменилась (${r#ERR })" ;;
+      esac ) >/dev/null 2>&1 &
+}
+# Из цикла: серверы раскладки по одному в минуту, только при запросах DNS (как dns_geo_check). Не дал сервис 3 проверки
+# подряд — его сервисы на другие, остальные не трогаем. Раз в 30 мин и сразу после смены DNS_GEO_ACT — ChatGPT (сервер жив,
+# но даёт настоящий адрес или прокси молчит: любой ответ сайта этого не видит — уходят все его сервисы) и капча Gemini
+# (уходит только Gemini); то и другое — два раза подряд
+dns_geo_map_check() {
+    local now act u
+    [ "$DNS_GEO_OFF" != 1 ] && [ -s "$DNS_GEO_FILE" ] && [ "$DNS_DEGRADED" = 0 ] && [ "$DNS_NONET" != 1 ] && [ -n "$CURL_BIN" ] || return 0
+    now=$(date +%s)
+    [ "$now" -ge "$DNS_GEO_MNEXT" ] && [ $((now - DNS_ROUTE_CHANGED_TS)) -ge 60 ] && [ $((now - ${DNS_NONET_TS:-0})) -ge 60 ] || return 0
+    case "$DNSPROXY_SIG" in "direct-doh|"*|"vpn-geo|"*) ;; *) return 0 ;; esac
+    dnsproxy_alive && dns_geo_map_valid || return 0
+    act=$(dns_activity)
+    [ "$act" = "$DNS_GEO_MSEEN" ] && [ -z "$DNS_GEO_MFAIL_U" ] && return 0
+    DNS_GEO_MSEEN="$act"; DNS_GEO_MNEXT=$((now + 60))
+    if [ -z "$DNS_GEO_MFAIL_U" ] && [ $((now - DNS_GEO_GEM_LAST)) -ge 1800 ]; then
+        DNS_GEO_GEM_LAST=$now
+        u=$(sed -n 's/|chatgpt\.com|.*//p' "$DNS_GEO_MAP_FILE")
+        dns_geo_ai_ok "$u"
+        if [ $? = 1 ] && ! dns_operator_dead; then
+            dns_geo_ai_ok "$u"
+            if [ $? = 1 ]; then
+                log "WARNING: DNS: через гео-DoH $(dns_hosts_of $u) не открывается ChatGPT — перевожу его сервисы на другие"
+                dns_geo_redo "$u"
+                return 0
+            fi
+        fi
+        u=$(sed -n 's/|gemini\.google\.com|.*//p' "$DNS_GEO_MAP_FILE")
+        dns_geo_gemini "$u"; [ $? = 1 ] || return 0
+        dns_geo_gemini "$u"; [ $? = 1 ] || return 0
+        log "DNS: через гео-DoH $(dns_hosts_of $u) Gemini просит капчу — ищу для него другой"
+        dns_geo_redo "$u" gemini.google.com
+        return 0
+    fi
+    u="$DNS_GEO_MFAIL_U"
+    if [ -z "$u" ]; then
+        set -- $(grep -v '^[#-]' "$DNS_GEO_MAP_FILE" | cut -d'|' -f1 | sort -u)
+        [ $# -gt 0 ] || return 0
+        DNS_GEO_MIDX=$((DNS_GEO_MIDX % $# + 1)); eval "u=\${$DNS_GEO_MIDX}"
+    fi
+    if dns_geo_srv_ok "$u"; then DNS_GEO_MFAIL_U=""; DNS_GEO_MFAILS=0; return 0; fi
+    dns_operator_dead && return 0   # молчит связь, а не сервер
+    DNS_GEO_MFAIL_U="$u"; DNS_GEO_MFAILS=$((DNS_GEO_MFAILS + 1))
+    [ "$DNS_GEO_MFAILS" -ge 3 ] || return 0
+    DNS_GEO_MFAIL_U=""; DNS_GEO_MFAILS=0
+    log "WARNING: DNS: гео-DoH $(dns_hosts_of $u) не открывает свои сервисы — перевожу их на другие"
+    dns_geo_redo "$u"
+}
+# Добавка к гео-списку с сайта (dns/geolist.sh): раз в сутки, в фоне; не вышло — через 6 ч. Записал её демон или кнопка
+# WebUI — имена и раскладку подхватываем здесь: в строках dnsproxy другое — перезапуск. Зовётся раз в ~30 с
+dns_geo_auto_check() {
+    local now u a=0 m=0 w=600
+    [ "$DNS_GEO_OFF" != 1 ] && [ -s "$DNS_GEO_FILE" ] && [ "$DNS_DEGRADED" = 0 ] && [ "$DNS_NONET" != 1 ] || return 0
+    case "$DNSPROXY_SIG" in "direct-doh|"*|"vpn-geo|"*) ;; *) return 0 ;; esac
+    if [ "$(dns_geo_lines "$DNS_GEO_ACT")" != "$(cat "$DNS_GEO_FILE" 2>/dev/null)" ]; then
+        log "DNS: гео-имена: новый список или раскладка по серверам"
+        dnsproxy_restart "гео-список" quiet; phone_status_refresh; return 0
+    fi
+    now=$(date +%s)
+    [ "$DNS_GEO_AUTO" = 1 ] && [ -z "$(find "$DNS_GEO_AUTO_FILE" -mmin -1440 2>/dev/null)" ] && a=1
+    # раскладки для этого списка серверов ещё нет — не ждать 10 мин; не собралась — через час
+    if ! dns_geo_map_valid; then m=1; w=120
+    elif [ -z "$(find "$DNS_GEO_MAP_FILE" -mmin -1440 2>/dev/null)" ] || { [ "$DNS_GEO_REMAP" -gt 0 ] && [ "$now" -ge "$DNS_GEO_REMAP" ]; }; then m=1; fi
+    [ "$a$m" != 00 ] && [ "$now" -ge "$DNS_GEO_AUTO_NEXT" ] && [ $((now - DNS_ROUTE_CHANGED_TS)) -ge "$w" ] || return 0
+    DNS_GEO_AUTO_NEXT=$((now + (w == 120 ? 3600 : 21600))); DNS_GEO_REMAP=0
+    ( u=$(VT_GEO_SITE="$DNS_GEO_AUTO" /system/bin/sh "$MODULE_DIR/dns/geolist.sh" daily "$(echo $DNS_GEO_UPSTREAMS)" "$a" 2>/dev/null)
+      if [ "$a" = 1 ]; then
+          m=$(echo "$u" | head -n 1)
+          case "$m" in
+              OK*) m=${m#OK }; log "DNS: гео-список с сайта zapret.moe проверен: к списку модуля добавлено имён ${m%%"|"*}" ;;
+              *)   log "DNS: гео-список с сайта не взят (${m#ERR }) — остаётся прежний, повтор через 6 ч" ;;
+          esac
+      fi
+      m=$(echo "$u" | tail -n 1)
+      case "$m" in
+          OK*) m=${m#OK }; log "DNS: раскладка по гео-DoH: прокси есть для ${m%%"|"*} сервисов из ${m#*"|"}" ;;
+          *)   log "DNS: раскладка по гео-DoH не собрана (${m#ERR }) — остаётся прежняя" ;;
+      esac ) >/dev/null 2>&1 &
+}
 # Из цикла: гео-DoH отвечает? Раз в DNS_GEO_CHECK, только при запросах DNS (батарея, как dns_health) и
 # пока гео-строка нужна (без VPN или DNS_VPN=geo). Жив — любой ответ HTTP, как при выборе запасного: geohide по
 # HTTP/1.1 даёт 503, а dnsproxy (HTTP/2) отвечает. Не ответил — следующий живой; первые 10 мин после
 # переключения — только после 3 проверок подряд (17.11 MT6580: zapret.moe и bezmezhau по ~4 с, гео менялся раз в
-# 2 мин). Раз в 10 мин — открывает ли ИИ (dns_geo_ai_ok); не открывает — час его не берём (DNS_GEO_BAD). На
-# запасном — раз в 30 мин проба вернуться к первому. Молчат все — гео-имена в основной (DNS_GEO_OFF), раз в 5 мин
+# 2 мин). Раз в 5 мин — открывает ли ИИ (dns_geo_ai_ok; до 21.12 раз в 10: прокси zapret.moe молчал ~3–5 мин при
+# живом DoH); не открывает — час его не берём (DNS_GEO_BAD). На запасном — раз в 30 мин проба вернуться к первому. Молчат все — гео-имена в основной (DNS_GEO_OFF), раз в 5 мин
 dns_geo_check() {
     local now act ok first bad e r why="" ai=0 was=0
     [ -n "$DNS_GEO_UPSTREAMS" ] && [ "$DNS_DEGRADED" = 0 ] || return 0
@@ -1347,7 +1619,7 @@ dns_geo_check() {
     # не ответил — сразу вторая проверка: одна медленная секунда — не повод (как у основного)
     elif dns_geo_alive "$DNS_GEO_ACT" || dns_geo_alive "$DNS_GEO_ACT" 1; then
         DNS_GEO_FAILS=0
-        if [ $((now - DNS_GEO_AI_LAST)) -ge 600 ]; then
+        if [ $((now - DNS_GEO_AI_LAST)) -ge 300 ]; then
             DNS_GEO_AI_LAST=$now
             dns_geo_ai_ok "$DNS_GEO_ACT" || dns_geo_ai_ok "$DNS_GEO_ACT"; r=$?
             if [ "$r" = 1 ]; then
@@ -1392,8 +1664,12 @@ dns_geo_check() {
             return 0
         fi
     fi
-    # новому — проверка ИИ на ближайшей проверке
-    DNS_GEO_OFF=0; DNS_GEO_ACT="$ok"; DNS_GEO_SINCE=$now; DNS_GEO_FAILS=0; DNS_GEO_AI_LAST=0; dns_geo_save
+    dns_geo_switch "$ok" "$now"
+}
+dns_geo_switch() {   # адрес время
+    # новому — проверка ИИ на ближайшей проверке; прежнего с его сервисами по раскладке проверить сразу (dns_geo_map_check)
+    [ -n "$DNS_GEO_ACT" ] && { DNS_GEO_MFAIL_U="$DNS_GEO_ACT"; DNS_GEO_MFAILS=2; DNS_GEO_MNEXT=0; DNS_GEO_GEM_LAST=0; }
+    DNS_GEO_OFF=0; DNS_GEO_ACT="$1"; DNS_GEO_SINCE=$2; DNS_GEO_FAILS=0; DNS_GEO_AI_LAST=0; dns_geo_save
     dnsproxy_restart "гео-DoH" quiet
     phone_status_refresh
 }
@@ -1450,11 +1726,102 @@ dns_wan_gone() {
     # любой глобальный адрес: при CLAT у самого WAN нет IPv4
     [ -n "$LAST_WAN_IFACE" ] && ! $ip addr show "$LAST_WAN_IFACE" scope global 2>/dev/null | grep -q "inet"
 }
+# Яндекс DNS (DNS_RU) отвечает? Проверка — по ошибкам Яндекса в журнале dnsproxy (DNS_RU_TS=0), при старте и, пока он
+# молчит, раз в минуту. Не ответил ни один из двух адресов дважды подряд — dnsproxy без строки .ru (имена — основному DoH
+# с его запасными); ответил два раза подряд — строку вернуть. Только без VPN (строка есть только в direct-doh), не в откате
+# DoH и не без сети: тогда dnsproxy не используется или молчит всё
+# Свой, не dns_doh_alive: Яндекс отвечает DoH только по HTTP/2, а у curl телефона и модуля его нет — на HTTP/1.1 сервер
+# закрывает соединение (curl: «Empty reply from server», 19.12). Это и есть «жив»: TLS с проверкой сертификата прошёл и
+# сервер на месте; блок ТСПУ — тишина, сброс или обрыв TLS. Проверить нечем (нет curl) — «жив»: строку не трогаем
+dns_ru_alive() {
+    local a code ca=/apex/com.android.conscrypt/cacerts
+    [ -n "$CURL_BIN" ] || return 0
+    [ -d "$ca" ] || ca=/system/etc/security/cacerts
+    for a in 77.88.8.8 77.88.8.1; do
+        if [ "$DNSPROXY_SU_G" = "1" ]; then
+            code=$($SUG_CMD "$DNSPROXY_GID" -c "$CURL_BIN -s -o /dev/null -m 4 --capath $ca -w '%{http_code} %{errormsg}' 'https://$a/dns-query?dns=AAABAAABAAAAAAAAAnlhAnJ1AAABAAE'" 2>/dev/null)
+        else
+            code=$($CURL_BIN -s -o /dev/null -m 4 --capath $ca -w '%{http_code} %{errormsg}' "https://$a/dns-query?dns=AAABAAABAAAAAAAAAnlhAnJ1AAABAAE" 2>/dev/null)
+        fi
+        case "$code" in 200*|*"Empty reply"*) return 0 ;; esac
+    done
+    return 1
+}
+# Замена закрытых адресов на YOTA (dns/yota-alt.txt). Одного прибитого адреса мало: закроют и его. Двух в ответе DNS — тоже:
+# AdGuard принимает соединение на телефоне сам, приложение отказа не видит и к соседнему не идёт (WhatsApp, 24.12)
+DNS_YALT_LIST="$MODULE_DIR/dns/yota-alt.txt"
+DNS_YALT_RUN="/data/local/tmp/vpn_tether_yalt_hosts"   # «адрес имя» — то, что отдаёт dnsproxy
+DNS_YALT_ON=0           # 1 — подмена в аргументах dnsproxy (dnsproxy_start)
+DNS_YALT_TS=0           # время последней проверки
+yalt_hosts() {   # hosts: прежний выбор, если адрес ещё в списке, иначе первый из строки
+    awk -v run="$DNS_YALT_RUN" 'BEGIN { while ((getline l < run) > 0) { split(l, a, " "); cur[a[2]] = a[1] } }
+        $1 == "tcp" || $1 == "tls" { p = $3; for (i = 3; i <= NF; i++) if ($i == cur[$2]) p = $i; print p, $2 }' "$DNS_YALT_LIST"
+}
+yalt_ok() {   # tcp|tls имя адрес — жив ли; группа проверок: мимо AdGuard, tls — через обход (правило в zapret_rules_on)
+    local c o
+    if [ "$1" = tls ]; then c="-k --resolve $2:443:$3 -w '%{http_code}' https://$2/"
+    else c="-w '%{time_connect}' http://$3:443/"; fi
+    c="$CURL_BIN -s -o /dev/null -m 4 --interface $LAST_WAN_IFACE $c"
+    if [ "$DNSPROXY_SU_G" = 1 ]; then o=$($SUG_CMD "$CHECK_GID" -c "$c" </dev/null 2>/dev/null); else o=$(eval "$c" </dev/null 2>/dev/null); fi
+    case "$o" in *[1-9]*) return 0 ;; esac
+    return 1
+}
+yalt_probe() {   # в фоне: новый hosts — в .new. Молчат все адреса имени — прежний (нет сети или волна)
+    local a n k x p
+    while read -r a n; do
+        [ -n "$n" ] || continue
+        set -- $(awk -v n="$n" '$2 == n && ($1 == "tcp" || $1 == "tls")' "$DNS_YALT_LIST")
+        k=$1; p=$a
+        if [ -n "$k" ] && ! yalt_ok "$k" "$n" "$a" && ! yalt_ok "$k" "$n" "$a"; then
+            shift 2
+            for x in "$@"; do [ "$x" != "$a" ] && yalt_ok "$k" "$n" "$x" && { p=$x; break; }; done
+            # сосед ответил — ещё раз прежний: связь могла вернуться посреди проверки (метро), тогда менять незачем
+            [ "$p" != "$a" ] && yalt_ok "$k" "$n" "$a" && p=$a
+        fi
+        echo "$p $n"
+    done < "$DNS_YALT_RUN" > "$DNS_YALT_RUN.probe"
+    mv "$DNS_YALT_RUN.probe" "$DNS_YALT_RUN.new"
+}
+yalt_tick() {   # now
+    [ "$DNS_YALT_ON" = 1 ] && [ "$DNS_DEGRADED" = 0 ] && [ "$DNS_NONET" != 1 ] || return 0
+    case "$DNSPROXY_SIG" in "direct-doh|"*) ;; *) return 0 ;; esac
+    if [ -f "$DNS_YALT_RUN.new" ]; then
+        if [ -s "$DNS_YALT_RUN.new" ] && ! cmp -s "$DNS_YALT_RUN.new" "$DNS_YALT_RUN"; then
+            log "DNS: адрес не отвечает — беру соседний: $(awk 'NR == FNR { o[$2] = $1; next } o[$2] != $1 { print $2, o[$2], "->", $1 }' "$DNS_YALT_RUN" "$DNS_YALT_RUN.new" | tr '\n' ';')"
+            mv "$DNS_YALT_RUN.new" "$DNS_YALT_RUN"
+            dnsproxy_restart "замена адресов" quiet
+        fi
+        rm -f "$DNS_YALT_RUN.new"
+    fi
+    [ $(($1 - DNS_YALT_TS)) -ge 300 ] || return 0
+    # обход ещё не поднялся (старт демона) или на паузе: tls молчал бы на всех адресах, и замена ждала бы 5 мин (24.12)
+    [ "$ZAPRET_ENABLE" != 1 ] || [ "$ZAPRET_STATE" = on ] || return 0
+    DNS_YALT_TS=$1
+    yalt_probe </dev/null >/dev/null 2>&1 &
+}
+dns_ru_check() {   # now
+    [ "$DNS_RU" = 1 ] && [ "$DNS_DEGRADED" = 0 ] && [ "$DNS_NONET" != 1 ] || return 0
+    case "$DNSPROXY_SIG" in "direct-doh|"*) ;; *) return 0 ;; esac
+    if [ "$DNS_RU_DOWN" = 1 ]; then [ $(($1 - DNS_RU_TS)) -ge 60 ] || return 0
+    else [ "$DNS_RU_TS" = 0 ] || return 0; fi
+    DNS_RU_TS=$1
+    if [ "$DNS_RU_DOWN" = 1 ]; then
+        if dns_ru_alive; then DNS_RU_OKS=$((DNS_RU_OKS + 1)); else DNS_RU_OKS=0; fi
+        [ "$DNS_RU_OKS" -ge 2 ] || return 0
+        DNS_RU_DOWN=0; DNS_RU_OKS=0
+        dnsproxy_restart "Яндекс DNS снова отвечает" quiet
+        log "Яндекс DNS снова отвечает — .ru, .рф, .su опять через него (dnsproxy перезапущен, кэш пустой)"
+    elif ! dns_ru_alive && ! dns_ru_alive; then
+        DNS_RU_DOWN=1; DNS_RU_OKS=0
+        dnsproxy_restart "Яндекс DNS молчит" quiet
+        log "WARNING: Яндекс DNS не отвечает (77.88.8.8 и 77.88.8.1, 2 проверки) — .ru, .рф, .su через основной DoH, проверка раз в минуту"
+    fi
+}
 dns_health() {
-    local now period sz
+    local now period sz par
     dns_geo_block_sync
     dns_meta_fix_sync
-    case "$DNS_STATE" in dnsproxy*) ;; *) [ "$PHONE_DNS_ON" = "1" ] || { DNS_DEGRADED=0; return 0; } ;; esac
+    case "$DNS_STATE" in dnsproxy*) ;; *) [ "$PHONE_DNS_ON" = "1" ] || { DNS_DEGRADED=0; dns_wifi_ok; return 0; } ;; esac
     dnsproxy_alive || return 0
     dnsproxy_log_rotate
     # журнал считаем и тут: ошибки за обрыв иначе сочлись бы новыми и сняли паузу после возврата
@@ -1468,9 +1835,21 @@ dns_health() {
     # «сети нет» (DNS_NONET) — «exchange failed» сыплются на каждый запрос клиентов:
     # не повод проверять в каждом проходе цикла (проверка там до ~17 с)
     if [ "$DNS_DEGRADED" = "0" ] && [ "$DNS_NONET" != 1 ] && [ "$sz" -gt "$DNS_LOG_SEEN" ] 2>/dev/null; then
-        tail -c $((sz - DNS_LOG_SEEN)) "$DNSPROXY_LOG" 2>/dev/null | grep -q "exchange failed" && DNS_HEALTH_LAST=0
+        if tail -c $((sz - DNS_LOG_SEEN)) "$DNSPROXY_LOG" 2>/dev/null | grep -q "exchange failed"; then
+            DNS_HEALTH_LAST=0; DNS_UPS_ERR_TS=$now
+            # ошибки и у Яндекса (строка .ru) — проверить его сейчас
+            tail -c $((sz - DNS_LOG_SEEN)) "$DNSPROXY_LOG" 2>/dev/null | grep -q "exchange failed.*upstream=[a-z]*://77\.88\.8\.[18]" && DNS_RU_TS=0
+        fi
+        # в параллельном режиме (dns_ups_args) «exchange failed» нет, есть ошибка от каждого адреса; «context canceled» —
+        # не ошибка (другой ответил раньше). Молчит один адрес Google — не повод, оба — то же, что «exchange failed»
+        # Яндекс — не чаще раза в минуту: молчит один его адрес — ошибка на каждом запросе .ru, хотя второй отвечает
+        par=$(tail -c $((sz - DNS_LOG_SEEN)) "$DNSPROXY_LOG" 2>/dev/null | dns_par_dead)
+        case "$par" in *G*) DNS_HEALTH_LAST=0; DNS_UPS_ERR_TS=$now ;; esac
+        case "$par" in *Y*) [ $((now - DNS_RU_TS)) -ge 60 ] && DNS_RU_TS=0 ;; esac
     fi
     DNS_LOG_SEEN="$sz"
+    dns_ru_check "$now"
+    yalt_tick "$now"
 
     period="$DNS_HEALTH_INTERVAL"
     [ "$DNS_DEGRADED" = "1" ] && [ "$DNS_FAST_RECHECK" != "1" ] && period="$DNS_HEALTH_RECOVER"
@@ -1532,6 +1911,7 @@ dns_health() {
     if dnsproxy_probe_cold; then
         [ "$DNS_NONET" = 1 ] && log "DoH снова отвечает (сеть вернулась)"
         DNS_NONET=0
+        dns_wifi_ok
         dns_restore
     elif [ "$DNS_DEGRADED" = "0" ]; then
         # одна неудача — не повод (одна плохая секунда в автобусе), сразу вторая
@@ -1545,6 +1925,8 @@ dns_health() {
                 [ "$DNS_NONET" = 1 ] || log "DoH молчит ($why), но и DNS оператора молчит — сети нет, DNS не трогаю"
                 DNS_NONET=1
                 DNS_NONET_TS=$now
+            elif dns_wifi_hold "$why"; then
+                :
             elif [ "$DNS_NONET" = 1 ] || [ $((now - DNS_NONET_TS)) -lt 300 ] || [ $((now - DNS_ROUTE_CHANGED_TS)) -lt 15 ]; then
                 # сеть только что вернулась (оператор ожил), а DoH-соединение
                 # dnsproxy висит на старом пути (тест 29.10 13:06: через 2 с после
@@ -1567,6 +1949,7 @@ dns_health() {
         else
             [ "$DNS_NONET" = 1 ] && log "DoH снова отвечает (сеть вернулась)"
             DNS_NONET=0
+            dns_wifi_ok
         fi
     else
         # в откате основной не ожил — может, ожили запасные

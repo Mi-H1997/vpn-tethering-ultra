@@ -24,7 +24,7 @@ done
 STEALTH_RIVALS=""           # другие включённые модули, которые трогают TTL/раздачу
 # TETHER_TTL_FIX (03.12): TTL раздачи не 64 (Windows — 128) переписывает свой nfqws2 (Lua vt_ttl): iptables-цели TTL в
 # ядре Android обычно нет (13T, 6.6 GKI). В отличие от nfqttl — только такие пакеты и из raw PREROUTING последним
-# правилом: после очереди пакет идёт дальше по mangle/nat/filter, обход, WARP и Opera его видят как обычно
+# правилом: после очереди пакет идёт дальше по mangle/nat/filter, обход, WARP и Firefox VPN его видят как обычно
 CHAIN_TTLFIX="VPN_TETHER_TTLFIX"   # raw PREROUTING -i <раздача>
 CHAIN_TTLIN="VPN_TETHER_TTLIN"     # raw PREROUTING -i <мобильная сеть>, TTL 1 к раздаче (ttlfix_in_hooks)
 TTLFIX_QNUM=205                    # наши очереди: 200 nfqws, 202–204 проверки, 205 TTL, 206 порт Telegram v6 (warp.sh)
@@ -75,7 +75,7 @@ ttlfix_pid() {
     local p
     p=$(cat "$TTLFIX_PID_FILE" 2>/dev/null)
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null || return 1
-    case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"--qnum=$TTLFIX_QNUM "*) echo "$p" ;; *) return 1 ;; esac
+    case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"--qnum=$TTLFIX_QNUM "*) echo "$p" ;; *) return 1 ;; esac
 }
 ttlfix_kill() {
     local p
@@ -86,7 +86,10 @@ ttlfix_start() {
     local p
     ttlfix_kill
     : > "$TTLFIX_LOG"
-    "$NFQWS2_BIN" --qnum=$TTLFIX_QNUM --uid=0:3998 --lua-init=@"$ZAPRET2_DIR/lua/zapret-lib.lua" \
+    # --reasm-disable: без него nfqws2 держал ClientHello / QUIC Initial из нескольких пакетов (Kyber) до сборки и
+    # отправлял их сам — из OUTPUT, без метки WARP: в «весь трафик раздачи» QUIC ноутбука уходил напрямую (новая запись
+    # conntrack — из OUTPUT, вся связь мимо WARP); 18.12 за 90 с: 43 UDP и 24 TCP пакета ноутбука из OUTPUT, 25 новых связей
+    "$NFQWS2_BIN" --qnum=$TTLFIX_QNUM --uid=0:3998 --reasm-disable --lua-init=@"$ZAPRET2_DIR/lua/zapret-lib.lua" \
         --lua-init=@"$ZAPRET2_DIR/lua/vpn-tether.lua" --in-range=a --out-range=a --payload=all \
         --lua-desync=vt_ttl:ttl=65 >> "$TTLFIX_LOG" 2>&1 &
     p=$!

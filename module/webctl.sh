@@ -24,27 +24,30 @@
 #   webctl.sh logs-send               логи одним файлом в «Загрузки» + окно «Поделиться»
 #   webctl.sh sitetest ДОМЕН          открывается ли сайт мимо VPN без/с обходом
 #   webctl.sh ytspeed                 скорость "видео YouTube" мимо VPN без/с обходом
-#   webctl.sh znet                    текущая сеть + стратегии, запомненные для сетей
-#   webctl.sh znet-set СТР 'АРГ' [ЗАМЕТКА] ['АРГ_YT']   запомнить стратегию для текущей сети
+#   webctl.sh znet2                   текущая сеть + стратегии, запомненные для сетей, и прежние этой сети
+#   webctl.sh znet2-set ИМЯ [ЗАМЕТКА]  запомнить стратегию для текущей сети
 #   webctl.sh diag                    диагностика сети: DNS, обрыв 16 КБ, белые списки, Telegram
-#   webctl.sh znet-del КЛЮЧ           забыть стратегию сети
+#   webctl.sh znet2-del КЛЮЧ          забыть стратегию сети
 #   webctl.sh zevents [N]             журнал сторожа обхода (последние N)
-#   webctl.sh zhist                   прежние стратегии текущей сети (для сторожа)
 #   webctl.sh metatest                какие адреса Meta отдаёт DNS "как из Европы"
 #   webctl.sh geocheck                8 сервисов гео-списка: есть ли прокси гео-DoH и отвечает ли он
-#   webctl.sh zalt [z2|n1]            сайты со своей стратегией в текущей сети (записи движка): сайт|аргументы|дата
+#   webctl.sh geolist|geolist-update  добавка к гео-списку с сайта zapret.moe: что взято / скачать сейчас
+#   webctl.sh zalt                    сайты со своей стратегией в текущей сети: сайт|z2:стратегия|дата
 #   webctl.sh zalt-clear              забыть их (и «не открылись ничем»)
 #   webctl.sh zscan-start sites ['сайты']  подобрать своё сайтам (без списка — из списков zapret)
-#   webctl.sh zscan-start yt|dc       подбор только для YouTube или Discord, с замером скорости
 #   webctl.sh zscan-start quic        проходит ли QUIC YouTube с подделкой в этой сети
-#   webctl.sh znet-own yt|dc [АРГУМЕНТЫ] [manual]  своя стратегия YouTube или Discord сети (пусто — как общая)
-#   webctl.sh zquick                  стратегии быстрого подбора (для ручного выбора)
 #   webctl.sh net-renew               коротко 2G и обратно: новая сессия и адрес у оператора
 #   webctl.sh warp-list|warp-gen [N]|warp-import ИМЯ BASE64|warp-del ИМЯ|warp-export ИМЯ|warp-save ИМЯ|warp-saveall
 #   webctl.sh warp-i1gen ИМЯ|warp-i1list|warp-i1del ИМЯ   свой I1 для WARP_I1 (имя в поддельном QUIC Initial)
 #   webctl.sh warp-stats              туннель: последнее рукопожатие и трафик (awg show)
+#   webctl.sh chain-seg               каскад по участкам: пинг и скорость через WARP и через свой сервер
+#   webctl.sh geocheck-all АДРЕС…|geocheck-all-st  «Сравнить все гео-DoH» одним заданием в фоне и его ход
+#   webctl.sh speed-hist              история скорости WARP (демон, 1 МБ раз в час): «время|площадка|сеть|кбит/с|мс|…»
 #   webctl.sh warp-reconnect          тот же конфиг заново (новая сессия Cloudflare)
+#   webctl.sh fx-reconnect            Firefox VPN заново
 #   webctl.sh warp-mq-reset           новый аккаунт MASQUE: старый удалить, демон создаст новый при подъёме
+#   webctl.sh fx-status|fx-import UID СЕССИЯ|fx-logout   вход Mozilla для Firefox VPN
+#   webctl.sh fx-cmp|fx-cmp-st        «Сравнить страны» Firefox VPN: скорость по странам, в фоне, и ход замера
 #                                     конфиги WARP (AmneziaWG) — см. warp/warp.sh
 # ============================================================================
 
@@ -52,6 +55,8 @@ MODDIR="${0%/*}"
 [ -f "$MODDIR/service.sh" ] || MODDIR=/data/adb/modules/vpn-to-hotspot-usb
 PATH="$PATH:$MODDIR/bin"; export PATH   # curl: нет системного — свой из модуля
 
+FX_DIR=/data/adb/vpn_tether_fx   # OPERA_FX_DIR в lib/opera.sh
+FX_CMP_DIR=/data/adb/vpn_tether_fxcmp   # на время «Сравнить страны» (fx-cmp)
 CONF="${VPN_TETHER_CONF:-/data/adb/vpn_tether.conf}"   # переменная — только для тестов
 STATUS_FILE="$MODDIR/status"
 FLAG_FILE="$MODDIR/vpn_tether_enabled"
@@ -68,12 +73,10 @@ ZLIST_AUTO=/data/adb/vpn_tether_zapret_auto.txt
 ZAUTO_LOG=/data/adb/vpn_tether_zapret_auto.log   # причины (nfqws --hostlist-auto-debug)
 ZAUTO_WHO=/data/adb/vpn_tether_zapret_auto.who   # «p адрес телефона» / «t сеть раздачи/маска» — чей клиент в журнале
 ZSCAN=/data/local/tmp/vpn_tether_zscan
-ZNETS=/data/adb/vpn_tether_zapret_nets
-ZHIST=/data/adb/vpn_tether_zapret_hist      # ключ|стратегия|аргументы|дата|заметка|аргументы_YouTube|аргументы_Discord — прежние стратегии сетей
-ZNETS2=/data/adb/vpn_tether_zapret2_nets    # nfqws2: ключ|стратегия|название|заметка|дата (стратегия — имя файла zapret2/strategies)
-ZHIST2=/data/adb/vpn_tether_zapret2_hist    # nfqws2: ключ|стратегия|дата|заметка — прежние рабочие, сторож пробует их первыми
+ZNETS2=/data/adb/vpn_tether_zapret2_nets    # ключ|стратегия|название|заметка|дата (стратегия — имя файла zapret2/strategies)
+ZHIST2=/data/adb/vpn_tether_zapret2_hist    # ключ|стратегия|дата|заметка — прежние рабочие, сторож пробует их первыми
 ZEVENTS=/data/adb/vpn_tether_zapret_events  # дата|сеть|событие — журнал сторожа и подбора
-ZALT=/data/adb/vpn_tether_zapret_alt        # ключ|название|сайт|аргументы|дата — своя стратегия сайтов
+ZALT=/data/adb/vpn_tether_zapret_alt        # ключ|название|сайт|z2:стратегия|дата — своя стратегия сайтов
 ZSKIP=/data/adb/vpn_tether_zapret_altskip   # ключ|сайт|epoch — не открылись ничем
 BB=/data/adb/ksu/bin/busybox
 [ -x "$BB" ] || BB=/data/adb/magisk/busybox
@@ -99,11 +102,17 @@ daemon_pid() {
     [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 0
     # pid-файл от упавшего демона: номер мог достаться чужому процессу, а
     # USR1 по умолчанию его завершает
-    case "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" in
+    case "$(cat "/proc/$pid/cmdline" 2>/dev/null | tr '\0' ' ')" in
         *vpn-to-hotspot-usb/service.sh*) echo "$pid" ;;
         # запущен руками по относительному пути: «service.sh» из каталога модуля
         *service.sh*) [ "$(ls -l "/proc/$pid/cwd" 2>/dev/null | awk '{print $NF}')" = "$MODDIR" ] && echo "$pid" ;;
     esac
+}
+
+# файл с номером переживает перезагрузку, а номер — нет: сверяем и команду
+fx_cmp_busy() {
+    local p; p=$(cat /data/local/tmp/vpn_tether_fxcmp.txt.pid 2>/dev/null)
+    [ -n "$p" ] && cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ' | grep -q 'fx-cmp'
 }
 
 # идёт подбор / сторож / проверка сайтов (scan.sh): их curl от root попал бы
@@ -112,7 +121,7 @@ zscan_busy() {
     local pid
     pid=$(cat "$ZSCAN.pid" 2>/dev/null)
     [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
-    case "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" in *zapret/scan.sh*) return 0 ;; esac
+    case "$(cat "/proc/$pid/cmdline" 2>/dev/null | tr '\0' ' ')" in *zapret/scan.sh*) return 0 ;; esac
     return 1
 }
 
@@ -177,7 +186,14 @@ case "$1" in
         # волна с Wi-Fi соседей горела на YOTA)
         if [ -n "$(find "$ZSCAN.wave" -maxdepth 0 -mmin -30 2>/dev/null)" ]; then
             w=$(head -n 1 "$ZSCAN.wave" 2>/dev/null)
-            { [ -z "$w" ] || [ "$w" = "$(sed -n 's/^net_key=//p' "$STATUS_FILE" 2>/dev/null | head -n 1)" ]; } && echo "zwave=1"
+            # HTTPS ответил уже после метки (yt_google_probe: «время https …») — волну не показываем: 27.12 «Google не отвечает
+            # по HTTPS» висело над четырьмя зелёными строками. Сама метка остаётся: по ней сторож 15 мин не проверяет сайты
+            gt=0; gh=000
+            read -r gt gh _ < /data/local/tmp/vpn_tether_gprobe 2>/dev/null
+            case "$gt" in ''|*[!0-9]*) gt=0 ;; esac
+            case "$gh" in [1-5][0-9][0-9]) ;; *) gt=0 ;; esac
+            { [ -z "$w" ] || [ "$w" = "$(sed -n 's/^net_key=//p' "$STATUS_FILE" 2>/dev/null | head -n 1)" ]; } && \
+                [ "$gt" -lt "$(stat -c %Y "$ZSCAN.wave" 2>/dev/null || echo 1)" ] && echo "zwave=1"
         fi
         # выход и Google после последней смены сети (пишет демон, wan_exit_probe)
         [ -f /data/local/tmp/vpn_tether_exit ] && echo "exit=$(head -n 1 /data/local/tmp/vpn_tether_exit)"
@@ -308,8 +324,51 @@ case "$1" in
         # поэтому его можно отправить в мессенджер. Не вышло — файл всё равно
         # в «Загрузках» (ответ «OK путь nosend»).
         F=/storage/emulated/0/Download/vpn_tether_logs_$(date '+%Y%m%d_%H%M').txt
+        # Обезличить (21.12, по Ozymandias 2.1.3: в журнал — без адресов): файл выкладывают на форум, а в нём были адрес
+        # телефона у оператора, внешний, адрес своего сервера и личные ключи в адресах DoH. Сначала собираем в /data/local/tmp
+        # (не в «Загрузки» — там файл виден приложениям), потом метки вместо адресов. Остаются адреса раздачи (её подсеть
+        # нужна для разбора), сайтов, Cloudflare, Google и DNS. Замена не удалась — файла нет: лучше без логов, чем с адресами
+        R=/data/local/tmp/vpn_tether_logs.raw; Q=/data/local/tmp/vpn_tether_logs.sed
+        rm -f "$R" "$Q"
+        # точный адрес или имя -> метка; по краям — не цифра и не буква, чтобы 1.2.3.4 не задел 11.2.3.45
+        lmask() { [ -n "$1" ] && echo "s#(^|[^0-9A-Za-z.:])$(echo "$1" | sed 's/[.]/\\./g')([^0-9A-Za-z]|\$)#\\1($2)\\2#g" >> "$Q"; }
+        {
+            tif=" $(sed -n 's/^ifaces=//p' "$STATUS_FILE" 2>/dev/null | tr '/,' '  ') "
+            /system/bin/ip -o addr show 2>/dev/null | while read -r _ i fam a _; do
+                i=${i%@*}
+                case "$i" in lo|rndis*|ncm*|usb*|bt-pan*|ap*|swlan*|softap*) continue ;; esac
+                case "$tif" in *" $i "*) continue ;; esac
+                case "$fam" in inet|inet6) ;; *) continue ;; esac
+                a=${a%/*}
+                case "$a" in fe80:*|::1|127.*) continue ;; esac
+                lmask "$a" "адрес телефона"
+            done
+            # прежние адреса телефона: zauto-info копит их в ZAUTO_WHO («p адрес», из «Network change» обеих сессий журнала)
+            sed -n 's/^p //p' "$ZAUTO_WHO" 2>/dev/null | while read -r a; do lmask "$a" "адрес телефона"; done
+            lmask "$(cut -d'|' -f3 /data/local/tmp/vpn_tether_exit 2>/dev/null)" "внешний адрес"
+            lmask "$(sed -n 's/^warp_chain_ip=//p' "$STATUS_FILE" 2>/dev/null)" "свой сервер"
+            # свои серверы WARP-хранилища: адрес или имя из Endpoint, кроме Cloudflare
+            for c in /data/adb/vpn_tether_warp/*.conf; do
+                [ -f "$c" ] || continue
+                e=$(sed -n 's/^[[:space:]]*Endpoint[[:space:]]*=[[:space:]]*//p' "$c" | head -n 1 | tr -d '\r[] ')
+                e=${e%:*}
+                case "$e" in ''|162.159.*|188.114.*|*cloudflareclient.com|2606:4700:*) continue ;; esac
+                lmask "$e" "свой сервер"
+            done
+            # прежние адреса у оператора по тексту строк (ревью 21.12): «Network change: … ip=A→B gw=…», перезапуск dnsproxy
+            # «wan:rmnet_data1@адрес»; свой сервер — «свой сервер ИМЯ (вход): выход АДРЕС», и с удалённым конфигом. Ключи DoH, MAC
+            echo 's#(ip=)[0-9A-Fa-f.:]*→[0-9A-Fa-f.:]*#\1(адрес телефона)→(адрес телефона)#g'
+            echo 's#(gw=)[0-9A-Fa-f.:]*→[0-9A-Fa-f.:]*#\1(шлюз)→(шлюз)#g'   # шлюз оператора — в той же /30, что и телефон
+            echo 's#(wan:[^ @]*@)[0-9A-Fa-f.:]+#\1(адрес телефона)#g'
+            echo 's#(свой сервер [^ ]+ \()[^)]*(\): выход )[0-9A-Fa-f.:?]+#\1(свой сервер)\2(свой сервер)#g'
+            echo 's#(/dns-query/)[A-Za-z0-9_-]+#\1(ключ)#g'
+            echo 's#(dns\.nextdns\.io/)[A-Za-z0-9]+#\1(ключ)#g'
+            echo 's#[A-Za-z0-9-]+\.(dns\.nextdns\.io|d\.adguard-dns\.com)#(ключ).\1#g'
+            echo 's#([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}#(MAC)#g'
+        } >> "$Q"
         {
             echo "=== VPN Tether — логи для разбора, $(date '+%d.%m.%Y %H:%M:%S')"
+            echo "адреса телефона, внешний, своего сервера, ключи DoH и MAC заменены метками"
             sed -n 's/^version=/модуль: /p' "$MODDIR/module.prop"
             echo "телефон: $(getprop ro.product.manufacturer) $(getprop ro.product.model), Android $(getprop ro.build.version.release), ядро $(uname -r)"
             echo; echo "=== состояние"; sed '1,2d' "$STATUS_FILE" 2>/dev/null
@@ -317,16 +376,19 @@ case "$1" in
             echo; echo "=== журнал модуля (последние 3000 строк)"; tail -n 3000 "$LOG_FILE" 2>/dev/null
             echo; echo "=== журнал прошлого запуска (последние 500 строк)"; tail -n 500 "$LOG_FILE.prev" 2>/dev/null
             echo; echo "=== сторож и подбор (последние 100)"; tail -n 100 "$ZEVENTS" 2>/dev/null
-            echo; echo "=== стратегии сетей"; cat "$ZNETS" 2>/dev/null
+            echo; echo "=== стратегии сетей"; cat "$ZNETS2" 2>/dev/null
             echo; echo "=== свои стратегии сайтов"; cat "$ZALT" 2>/dev/null
             echo; echo "=== автосписок: домен|когда|сбросы/зависания/редиректы|кто"; sh "$MODDIR/webctl.sh" zauto-info 2>/dev/null
             echo; echo "=== nfqws (последние 50 строк)"; tail -n 50 /data/local/tmp/vpn_tether_nfqws.log 2>/dev/null
-            echo; echo "=== opera-proxy (последние 60 строк)"; tail -n 60 /data/local/tmp/vpn_tether_op.log 2>/dev/null | sed 's#://[^ ]*@#://***@#'
+            echo; echo "=== vtfox (последние 60 строк)"; tail -n 60 /data/local/tmp/vpn_tether_op.log 2>/dev/null | sed 's#://[^ ]*@#://***@#'
+            echo; echo "=== vtfox к своему серверу (последние 40 строк)"; tail -n 40 /data/local/tmp/vpn_tether_warp_fx.log 2>/dev/null
             echo; echo "=== hev-socks5-tproxy (последние 20 строк)"; tail -n 20 /data/local/tmp/vpn_tether_ophev.log 2>/dev/null
             echo; echo "=== ip rule"; ip rule 2>/dev/null
             echo; echo "=== цепочки модуля (filter / nat / mangle)"
             for t in filter nat mangle; do iptables -w 2 -t $t -S 2>/dev/null | grep -E 'VPN_|ZAPRET' | sed "s/^/$t: /"; done
-        } > "$F" 2>&1
+        } > "$R" 2>&1
+        if ! sed -E -f "$Q" "$R" > "$F" 2>/dev/null; then rm -f "$F" "$R" "$Q"; echo "ERR не удалось убрать адреса из логов"; exit 1; fi
+        rm -f "$R" "$Q"
         [ -s "$F" ] || { echo "ERR не удалось записать файл"; exit 1; }
         chmod 644 "$F" 2>/dev/null
         content call --uri content://media --method scan_file --arg "$F" >/dev/null 2>&1
@@ -388,6 +450,8 @@ case "$1" in
             n=0; while [ $n -lt 8 ] && $t -w 2 -t nat -D OUTPUT -j VPN_PHONE_DNS 2>/dev/null; do n=$((n + 1)); done
         done
         for k in 2978 2981; do /system/bin/ip rule del pref $k 2>/dev/null; done
+        # закрытый DNS раздачи — тоже; kill-switch не снимаем, как и после убитого демона: раздача без сети, но не мимо VPN
+        /system/bin/iptables -w 2 -t mangle -D PREROUTING -j VPN_TETHER_DNSHOLD 2>/dev/null
         echo "ERR демон не запустился — смотрите журнал"; exit 1
         ;;
     update)     # есть ли версия новее: update.json из main (тот же, что у менеджера модулей) раз в 6 ч, иначе прежний ответ.
@@ -570,6 +634,9 @@ case "$1" in
                     # аренда истекла, трафика нет — ушёл (ядро держит STALE часами);
                     # нет аренды в журнале (статический IP, журнал прокрутился) — показываем
                     if ((m in ex) && now > 0 && ex[m] + 0 < now && st[m] !~ /REACHABLE|DELAY|PROBE/ && !c[ip[m]] && !bl[m]) continue
+                    # Wi-Fi: устройства нет среди станций точки доступа и соединений нет — ушло, даже если аренда
+                    # выпала из журнала DHCP (17.12: две безымянные STALE-записи часами после отключения)
+                    if ((ifc[m] in wif) && !(m in wd) && !c[ip[m]] && !bl[m]) continue
                     d = ""; u = ""
                     if (m in wd) { d = wd[m]; u = wu[m] }
                     else if (!(ifc[m] in wif) && nif[ifc[m]] == 1 && (ifc[m] in idn)) { d = idn[ifc[m]]; u = iup[ifc[m]] }
@@ -637,7 +704,7 @@ case "$1" in
             }
             FILENAME == ARGV[2] {
                 if (NF < 6) next
-                # событие — последнее поле: у nfqws2 перед RST есть ещё «rseq N» (7 полей, у nfqws1 — 6)
+                # событие — последнее поле: перед RST у nfqws2 есть ещё «rseq N»
                 h = $2; ev = $NF; split($4, c, " "); cl = c[2]; sub(/:[0-9]+$/, "", cl)
                 if (ev ~ /^incoming RST/) rst[h]++
                 else if (ev ~ /^retrans/) rt[h]++
@@ -685,7 +752,7 @@ case "$1" in
 
     # --- подбор стратегии (zapret/scan.sh в фоне) ----------------------------
     zscan-start)
-        mode="$2"; case "$mode" in quick|full|sites|yt|dc|quic|api) ;; *) echo "ERR режим"; exit 1 ;; esac
+        mode="$2"; case "$mode" in quick|full|sites|quic|api) ;; *) echo "ERR режим"; exit 1 ;; esac
         sites=""
         if [ "$mode" = api ]; then
             sites=$3
@@ -703,7 +770,7 @@ case "$1" in
         if zscan_busy; then echo "ERR подбор уже идёт"; exit 1; fi
         # проверка QUIC своей таблицы не даёт — таблица подбора остаётся
         [ "$mode" = api ] && rm -f "$ZSCAN.api.status" "$ZSCAN.api.results"
-        [ "$mode" = quic ] || [ "$mode" = api ] || rm -f "$ZSCAN.status" "$ZSCAN.results" "$ZSCAN.speed"
+        [ "$mode" = quic ] || [ "$mode" = api ] || rm -f "$ZSCAN.status" "$ZSCAN.results"
         # отдельная сессия: страница может закрыться, подбор продолжится
         setsid sh "$MODDIR/zapret/scan.sh" "$mode" "${sites# }" </dev/null >/dev/null 2>&1 &
         # ждём, пока сканер реально стартует (pid + статус), иначе первый
@@ -720,7 +787,7 @@ case "$1" in
         cat "$ZSCAN.status" 2>/dev/null
         if zscan_busy; then
             echo "alive=1"
-            case "$(tr '\0' ' ' < "/proc/$(cat "$ZSCAN.pid" 2>/dev/null)/cmdline" 2>/dev/null)" in *"scan.sh check"*) echo "kind=check" ;; *"scan.sh api "*) echo "kind=api" ;; esac
+            case "$(cat "/proc/$(cat "$ZSCAN.pid" 2>/dev/null)/cmdline" 2>/dev/null | tr '\0' ' ')" in *"scan.sh check"*) echo "kind=check" ;; *"scan.sh api "*) echo "kind=api" ;; esac
         else echo "alive=0"; fi ;;
     zscan-api)
         cat "$ZSCAN.api.status" 2>/dev/null
@@ -728,8 +795,7 @@ case "$1" in
         : ;;
     zscan-results)
         cat "$ZSCAN.results" 2>/dev/null
-        # замер скорости: S|КБ/с|аргументы
-        sed 's/^/S|/' "$ZSCAN.speed" 2>/dev/null ;;
+        : ;;
     zscan-hist)
         # история подборов текущей сети (zapret/scan.sh hist_save): epoch|стратегия|открыла|сайтов|поломок|мс|не открылись
         k=$(sed -n 's/^net_key=//p' "$STATUS_FILE" 2>/dev/null | head -n 1)
@@ -753,17 +819,8 @@ case "$1" in
         wan=$(sed -n 's/^wan=//p' "$STATUS_FILE" 2>/dev/null)
         [ -n "$wan" ] || { echo "ERR не знаю интерфейс оператора — модуль ещё не видел сеть"; exit 1; }
         ip -4 addr show "$wan" 2>/dev/null | grep -q "inet " || { echo "ERR у $wan нет адреса — сеть только что сменилась? Повторите через полминуты"; exit 1; }
-        # движок — тот, что работает (статус демона), как у ytspeed: с 19.11 и здесь, раньше всегда nfqws1 со
-        # своей стратегией — «с обходом» показывало не тот обход, что на деле
-        eng=$(sed -n 's/^zapret_engine=//p' "$STATUS_FILE" 2>/dev/null)
-        # обход выключен — в статусе пусто: движок из настроек, как у scan.sh (иначе «с обходом» мерил бы nfqws1)
-        [ -n "$eng" ] || eng=$(sh "$MODDIR/service.sh" --get ZAPRET_ENGINE 2>/dev/null)
-        if [ "$eng" = nfqws2 ]; then
-            case "$(uname -m)" in aarch64|arm64) nq="$MODDIR/bin/nfqws2-arm64" ;; *) nq="$MODDIR/bin/nfqws2-arm" ;; esac
-        else
-            case "$(uname -m)" in aarch64|arm64) nq="$MODDIR/bin/nfqws-arm64" ;; *) nq="$MODDIR/bin/nfqws-arm" ;; esac
-        fi
-        [ -x "$nq" ] || { echo "ERR нет $([ "$eng" = nfqws2 ] && echo nfqws2 || echo nfqws)"; exit 1; }
+        case "$(uname -m)" in aarch64|arm64) nq="$MODDIR/bin/nfqws2-arm64" ;; *) nq="$MODDIR/bin/nfqws2-arm" ;; esac
+        [ -x "$nq" ] || { echo "ERR нет nfqws2"; exit 1; }
         CA=/apex/com.android.conscrypt/cacerts
         [ -d "$CA" ] || CA=/system/etc/security/cacerts
         Q=202
@@ -823,29 +880,22 @@ case "$1" in
         nk=$(cur_net); nl=${nk#*"|"}; nk=${nk%%"|"*}
         # группа 3998 (ZAPRET_GID): основной zapret пропускает её пакеты, даже
         # если наше uid-0 исключение в VPN_ZAPRET пропадёт при пересборке.
-        if [ "$eng" = nfqws2 ]; then
-            # стратегия сети и сборка — как у подбора и ytspeed (zapret2_scan_args, со своими профилями стратегии);
-            # ответы — в ту же очередь: по SYN-ACK nfqws2 считает autottl
-            s2=$(sh "$MODDIR/service.sh" --zapret2-strategy "$nk" "$nl" 2>/dev/null)
-            [ -n "$s2" ] && [ -f "$MODDIR/zapret2/strategies/$s2.conf" ] || { echo "zapret 000 0 nfqws"; exit 0; }
-            echo "strat $s2"
-            a2=$(ZAPRET2_DIR="$MODDIR/zapret2"; ZAPRET2_FAKE_SNI=$(sh "$MODDIR/service.sh" --get ZAPRET2_FAKE_SNI 2>/dev/null); . "$MODDIR/lib/zapret.sh"; zapret2_scan_args "$s2" "$Q")
-            RULE_IN="-i $wan -s $ip -p tcp --sport 443 -m connbytes --connbytes-dir=reply --connbytes-mode=packets --connbytes 1:3 -j NFQUEUE --queue-num $Q --queue-bypass"
-            [ -n "$CB_OUT" ] || RULE_IN="-i $wan -s $ip -p tcp --sport 443 --tcp-flags SYN,ACK SYN,ACK -j NFQUEUE --queue-num $Q --queue-bypass"
-            iptables -w 2 -t mangle -I PREROUTING 1 $RULE_IN
-            set -f
-            "$nq" $a2 >/dev/null 2>&1 &
-            nqpid=$!
-            set +f
-            # Lua и подделки грузятся дольше nfqws1: до привязки к очереди пакеты шли бы мимо (--queue-bypass)
-            i=0
-            while [ $i -lt 30 ] && kill -0 "$nqpid" 2>/dev/null && ! grep -q "^ *$Q " /proc/net/netfilter/nfnetlink_queue 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
-        else
-            # full — оба профиля (своя стратегия YouTube для его доменов)
-            "$nq" --qnum=$Q --uid=0:3998 --bind-fix4 $(sh "$MODDIR/service.sh" --zapret-strategy "$nk" "$nl" full) >/dev/null 2>&1 &
-            nqpid=$!
-            sleep 0.7
-        fi
+        # стратегия сети и сборка — как у подбора и ytspeed (zapret2_scan_args, со своими профилями стратегии);
+        # ответы — в ту же очередь: по SYN-ACK nfqws2 считает autottl
+        s2=$(sh "$MODDIR/service.sh" --zapret2-strategy "$nk" "$nl" 2>/dev/null)
+        [ -n "$s2" ] && [ -f "$MODDIR/zapret2/strategies/$s2.conf" ] || { echo "zapret 000 0 nfqws"; exit 0; }
+        echo "strat $s2"
+        a2=$(ZAPRET2_DIR="$MODDIR/zapret2"; ZAPRET2_FAKE_SNI=$(sh "$MODDIR/service.sh" --get ZAPRET2_FAKE_SNI 2>/dev/null); . "$MODDIR/lib/zapret.sh"; zapret2_scan_args "$s2" "$Q")
+        RULE_IN="-i $wan -s $ip -p tcp --sport 443 -m connbytes --connbytes-dir=reply --connbytes-mode=packets --connbytes 1:3 -j NFQUEUE --queue-num $Q --queue-bypass"
+        [ -n "$CB_OUT" ] || RULE_IN="-i $wan -s $ip -p tcp --sport 443 --tcp-flags SYN,ACK SYN,ACK -j NFQUEUE --queue-num $Q --queue-bypass"
+        iptables -w 2 -t mangle -I PREROUTING 1 $RULE_IN
+        set -f
+        "$nq" $a2 >/dev/null 2>&1 &
+        nqpid=$!
+        set +f
+        # Lua и подделки грузятся не сразу: до привязки к очереди пакеты шли бы мимо (--queue-bypass)
+        i=0
+        while [ $i -lt 30 ] && kill -0 "$nqpid" 2>/dev/null && ! grep -q "^ *$Q " /proc/net/netfilter/nfnetlink_queue 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
         if kill -0 "$nqpid" 2>/dev/null; then echo "zapret $(one)"; else echo "zapret 000 0 nfqws"; fi
         ;;
 
@@ -859,17 +909,8 @@ case "$1" in
         wan=$(sed -n 's/^wan=//p' "$STATUS_FILE" 2>/dev/null)
         [ -n "$wan" ] || { echo "ERR не знаю интерфейс оператора — модуль ещё не видел сеть"; exit 1; }
         ip -4 addr show "$wan" 2>/dev/null | grep -q "inet " || { echo "ERR у $wan нет адреса — сеть только что сменилась? Повторите через полминуты"; exit 1; }
-        # движок — тот, что работает (статус демона): у nfqws2 своя стратегия сети, а мерить nfqws1
-        # с его стратегией значило показывать скорость того, что сейчас не используется (15.11)
-        eng=$(sed -n 's/^zapret_engine=//p' "$STATUS_FILE" 2>/dev/null)
-        # обход выключен — в статусе пусто: движок из настроек, как у scan.sh (иначе «с обходом» мерил бы nfqws1)
-        [ -n "$eng" ] || eng=$(sh "$MODDIR/service.sh" --get ZAPRET_ENGINE 2>/dev/null)
-        if [ "$eng" = nfqws2 ]; then
-            case "$(uname -m)" in aarch64|arm64) nq="$MODDIR/bin/nfqws2-arm64" ;; *) nq="$MODDIR/bin/nfqws2-arm" ;; esac
-        else
-            case "$(uname -m)" in aarch64|arm64) nq="$MODDIR/bin/nfqws-arm64" ;; *) nq="$MODDIR/bin/nfqws-arm" ;; esac
-        fi
-        [ -x "$nq" ] || { echo "ERR нет $([ "$eng" = nfqws2 ] && echo nfqws2 || echo nfqws)"; exit 1; }
+        case "$(uname -m)" in aarch64|arm64) nq="$MODDIR/bin/nfqws2-arm64" ;; *) nq="$MODDIR/bin/nfqws2-arm" ;; esac
+        [ -x "$nq" ] || { echo "ERR нет nfqws2"; exit 1; }
         CA=/apex/com.android.conscrypt/cacerts
         [ -d "$CA" ] || CA=/system/etc/security/cacerts
         Q=202
@@ -905,121 +946,32 @@ case "$1" in
         echo "direct $(yt_one)"
         iptables -w 2 -t mangle -I POSTROUTING 1 $RULE_NFQ
         nk=$(cur_net); nl=${nk#*"|"}; nk=${nk%%"|"*}
-        if [ "$eng" = nfqws2 ]; then
-            # стратегия сети и сборка — как у подбора (zapret2_scan_args: её основа, свои профили — у vt_soft_crck
-            # профиль googlevideo — и TCP); ответы — в ту же очередь: по SYN-ACK nfqws2 считает autottl
-            s2=$(sh "$MODDIR/service.sh" --zapret2-strategy "$nk" "$nl" 2>/dev/null)
-            [ -n "$s2" ] && [ -f "$MODDIR/zapret2/strategies/$s2.conf" ] || { echo "ERR не знаю стратегию nfqws2 этой сети"; exit 1; }
-            echo "strat $s2"
-            a2=$(ZAPRET2_DIR="$MODDIR/zapret2"; ZAPRET2_FAKE_SNI=$(sh "$MODDIR/service.sh" --get ZAPRET2_FAKE_SNI 2>/dev/null); . "$MODDIR/lib/zapret.sh"; zapret2_scan_args "$s2" "$Q")
-            RULE_IN="-i $wan -s $ip -p tcp --sport 443 -m connbytes --connbytes-dir=reply --connbytes-mode=packets --connbytes 1:3 -j NFQUEUE --queue-num $Q --queue-bypass"
-            [ -n "$CB_OUT" ] || RULE_IN="-i $wan -s $ip -p tcp --sport 443 --tcp-flags SYN,ACK SYN,ACK -j NFQUEUE --queue-num $Q --queue-bypass"
-            iptables -w 2 -t mangle -I PREROUTING 1 $RULE_IN
-            set -f
-            "$nq" $a2 > /data/local/tmp/vpn_tether_ytspeed.log 2>&1 &
-            nqpid=$!
-            set +f
-            # Lua и подделки грузятся дольше nfqws1: до привязки к очереди пакеты шли бы мимо (--queue-bypass)
-            i=0
-            while [ $i -lt 30 ] && kill -0 "$nqpid" 2>/dev/null && ! grep -q 'copy_packet' /data/local/tmp/vpn_tether_ytspeed.log 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
-        else
-            "$nq" --qnum=$Q --uid=0:3998 --bind-fix4 $(sh "$MODDIR/service.sh" --zapret-strategy "$nk" "$nl" yt) >/dev/null 2>&1 &
-            nqpid=$!
-            sleep 0.7
-        fi
+        # стратегия сети и сборка — как у подбора (zapret2_scan_args: её основа, свои профили — у vt_soft_crck
+        # профиль googlevideo — и TCP); ответы — в ту же очередь: по SYN-ACK nfqws2 считает autottl
+        s2=$(sh "$MODDIR/service.sh" --zapret2-strategy "$nk" "$nl" 2>/dev/null)
+        [ -n "$s2" ] && [ -f "$MODDIR/zapret2/strategies/$s2.conf" ] || { echo "ERR не знаю стратегию nfqws2 этой сети"; exit 1; }
+        echo "strat $s2"
+        a2=$(ZAPRET2_DIR="$MODDIR/zapret2"; ZAPRET2_FAKE_SNI=$(sh "$MODDIR/service.sh" --get ZAPRET2_FAKE_SNI 2>/dev/null); . "$MODDIR/lib/zapret.sh"; zapret2_scan_args "$s2" "$Q")
+        RULE_IN="-i $wan -s $ip -p tcp --sport 443 -m connbytes --connbytes-dir=reply --connbytes-mode=packets --connbytes 1:3 -j NFQUEUE --queue-num $Q --queue-bypass"
+        [ -n "$CB_OUT" ] || RULE_IN="-i $wan -s $ip -p tcp --sport 443 --tcp-flags SYN,ACK SYN,ACK -j NFQUEUE --queue-num $Q --queue-bypass"
+        iptables -w 2 -t mangle -I PREROUTING 1 $RULE_IN
+        set -f
+        "$nq" $a2 > /data/local/tmp/vpn_tether_ytspeed.log 2>&1 &
+        nqpid=$!
+        set +f
+        # Lua и подделки грузятся не сразу: до привязки к очереди пакеты шли бы мимо (--queue-bypass)
+        i=0
+        while [ $i -lt 30 ] && kill -0 "$nqpid" 2>/dev/null && ! grep -q 'copy_packet' /data/local/tmp/vpn_tether_ytspeed.log 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
         if kill -0 "$nqpid" 2>/dev/null; then echo "zapret $(yt_one)"; else echo "zapret 000 0 nfqws"; fi
         ;;
 
     # --- стратегия для каждой сети ----------------------------------------
-    znet)
-        d=$(cur_net); k=${d%%"|"*}
-        echo "C $k|${d#*"|"}"
-        [ -f "$ZNETS" ] && grep '|' "$ZNETS" | sed 's/^/N /'
-        # прежние рабочие этой сети (сторож пробует их первыми) — WebUI даёт выбрать вручную;
-        # здесь же, а не zhist: определение сети (netid.sh) ~1 с, второй раз не нужен
-        [ -n "$k" ] && [ -f "$ZHIST" ] && K="$k" awk -F'|' '$1 == ENVIRON["K"] { print "H " $0 }' "$ZHIST"
-        ;;
-    znet-set)
-        st="$2"; a="$3"; yt="$5"; dc="$6"
-        # WebUI зовёт без 5-го аргумента — своя стратегия YouTube сети
-        # остаётся прежней (раньше молча стиралась); подбор передаёт его, только
-        # если YouTube в прогоне мерили (иначе тоже без него)
-        # «=» вместо аргумента — то же, что без него; Discord так же (6-й)
-        keep_yt=0; { [ $# -lt 5 ] || [ "$yt" = "=" ]; } && { keep_yt=1; yt=""; }
-        keep_dc=0; { [ $# -lt 6 ] || [ "$dc" = "=" ]; } && { keep_dc=1; dc=""; }
-        note=$(printf '%s' "$4" | tr -d '\r\n|' | cut -c1-120)
-        # Ручной выбор: не посреди подбора (перезапуск nfqws сбил бы замеры, а итог подбора
-        # перезаписал бы выбор) и не в историю: её 8 записей — проверенные, сторож пробует их
-        # znet-own говорит сам (0 или 1): он передаёт старую заметку сети, по ней судить нельзя
-        manual="$ZNET_MANUAL"
-        [ -n "$manual" ] || { manual=0; case "$note" in *вручную*) manual=1 ;; esac; }
-        [ "$manual" = 1 ] && zscan_busy && { echo "ERR идёт подбор или проверка обхода — повторите, когда закончится"; exit 1; }
-        [ -z "$yt" ] || sh "$MODDIR/service.sh" --check ZAPRET_ARGS "$yt" 2>/dev/null || { echo "ERR недопустимые параметры YouTube"; exit 1; }
-        [ -z "$dc" ] || sh "$MODDIR/service.sh" --check ZAPRET_ARGS "$dc" 2>/dev/null || { echo "ERR недопустимые параметры Discord"; exit 1; }
-        [ "$yt" = "$a" ] && yt=""
-        [ "$dc" = "$a" ] && dc=""
-        sh "$MODDIR/service.sh" --check ZAPRET_STRATEGY "$st" 2>/dev/null || { echo "ERR стратегия"; exit 1; }
-        sh "$MODDIR/service.sh" --check ZAPRET_ARGS "$a" 2>/dev/null || { echo "ERR недопустимые параметры"; exit 1; }
-        if [ "$st" = custom ]; then [ -n "$a" ] || { echo "ERR нет параметров"; exit 1; }; else a=""; fi
-        d=$(cur_net); k=${d%%"|"*}; l=${d#*"|"}
-        [ -n "$k" ] || { echo "ERR не понял, что за сеть (нет Wi-Fi/мобильной сети или модуль её ещё не видел)"; exit 1; }
-        if [ "$keep_yt" = 1 ] && [ -f "$ZNETS" ]; then
-            # своей записи нет — как у демона, запись с тем же названием
-            yt=$(K="$k" L="$l" awk -F'|' '$1 == ENVIRON["K"] { x = $7; f = 1 } ENVIRON["L"] != "" && $4 == ENVIRON["L"] { y = $7 } END { print (f ? x : y) }' "$ZNETS")
-            [ "$yt" = "$a" ] && yt=""
-        fi
-        if [ "$keep_dc" = 1 ] && [ -f "$ZNETS" ]; then
-            dc=$(K="$k" L="$l" awk -F'|' '$1 == ENVIRON["K"] { x = $8; f = 1 } ENVIRON["L"] != "" && $4 == ENVIRON["L"] { y = $8 } END { print (f ? x : y) }' "$ZNETS")
-            [ "$dc" = "$a" ] && dc=""
-        fi
-        {
-            [ -f "$ZNETS" ] && K="$k" awk -F'|' '$1 != ENVIRON["K"]' "$ZNETS"
-            printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$k" "$st" "$a" "$l" "$note" "$(date '+%Y-%m-%d %H:%M')" "$yt" "$dc"
-        } > "$ZNETS.tmp" && chmod 600 "$ZNETS.tmp" && mv -f "$ZNETS.tmp" "$ZNETS"
-        # история сети: сторож при поломке сначала пробует прежние стратегии
-        # (та же запись — переносим в конец, держим 8 последних на сеть)
-        if [ "$manual" != 1 ]; then {
-            [ -f "$ZHIST" ] && K="$k" S="$st" A="$a" Y="$yt" D="$dc" awk -F'|' '!($1 == ENVIRON["K"] && $2 == ENVIRON["S"] && $3 == ENVIRON["A"] && $6 == ENVIRON["Y"] && $7 == ENVIRON["D"])' "$ZHIST"
-            printf '%s|%s|%s|%s|%s|%s|%s\n' "$k" "$st" "$a" "$(date '+%Y-%m-%d %H:%M')" "$note" "$yt" "$dc"
-        } | K="$k" awk -F'|' '{ l[NR] = $0; key[NR] = $1 } END { for (i = NR; i >= 1; i--) if (key[i] != ENVIRON["K"] || ++n <= 8) keep[i] = 1; for (i = 1; i <= NR; i++) if (keep[i]) print l[i] }' > "$ZHIST.tmp" && \
-            chmod 600 "$ZHIST.tmp" && mv -f "$ZHIST.tmp" "$ZHIST"
-        fi
-        echo "OK $l"
-        ;;
-    zquick)
-        # список один — в scan.sh; FAKE там задан так же
-        awk '/^    done <<EOF$/ { f = 1; next } /^EOF$/ { f = 0 } f { gsub(/\$FAKE/, "--dpi-desync-fake-tls=@G"); print }' "$MODDIR/zapret/scan.sh"
-        ;;
-    znet-own)
-        # меняет только своё поле: общая и вторая своя стратегия сети остаются.
-        # Записи сети нет — как у демона: запись с тем же названием или общая
-        g="$2"; case "$g" in yt|dc) ;; *) echo "ERR группа"; exit 1 ;; esac
-        d=$(cur_net); k=${d%%"|"*}; l=${d#*"|"}
-        [ -n "$k" ] || { echo "ERR не понял, что за сеть"; exit 1; }
-        e=$(K="$k" L="$l" awk -F'|' '$1 == ENVIRON["K"] { x = $0 } ENVIRON["L"] != "" && $4 == ENVIRON["L"] { y = $0 } END { print ((x != "") ? x : y) }' "$ZNETS" 2>/dev/null)
-        if [ -n "$e" ]; then
-            st=$(printf '%s\n' "$e" | cut -d'|' -f2); a=$(printf '%s\n' "$e" | cut -d'|' -f3); note=$(printf '%s\n' "$e" | cut -d'|' -f5)
-            yt=$(printf '%s\n' "$e" | cut -d'|' -f7); dc=$(printf '%s\n' "$e" | cut -d'|' -f8)
-        else
-            st=$(sh "$MODDIR/service.sh" --get ZAPRET_STRATEGY 2>/dev/null); a=$(sh "$MODDIR/service.sh" --get ZAPRET_ARGS 2>/dev/null); note=""; yt=""; dc=""
-        fi
-        if [ "$g" = yt ]; then yt="$3"; else dc="$3"; fi
-        r=$(ZNET_MANUAL=$([ "$4" = manual ] && echo 1 || echo 0) sh "$MODDIR/webctl.sh" znet-set "$st" "$a" "$note" "$yt" "$dc")
-        echo "$r"
-        # записи сайтов Discord в ZALT идут раньше его профиля и перекрыли бы новую
-        case "$r" in OK*)
-            if [ "$g" = dc ] && [ -n "$3" ] && [ -f "$ZALT" ]; then
-                K="$k" L="$l" awk -F'|' '!(($1 == ENVIRON["K"] || (ENVIRON["L"] != "" && $2 == ENVIRON["L"])) && $3 ~ /discord|dis[.]gd/)' "$ZALT" > "$ZALT.tmp" && \
-                    chmod 600 "$ZALT.tmp" && mv -f "$ZALT.tmp" "$ZALT"
-            fi ;;
-        esac
-        ;;
     zalt)
-        # своих записей у сети нет — как у демона, записи сети с тем же названием. Только записи
-        # движка $2 (z2 — nfqws2, «z2:<стратегия>»; иначе nfqws1): демон выбирает их порознь
+        # своих записей у сети нет — как у демона, записи сети с тем же названием. Записи
+        # без «z2:» — от прежнего движка, мимо, как у демона
         d=$(cur_net); k=${d%%"|"*}; l=${d#*"|"}
-        [ -n "$k" ] && [ -f "$ZALT" ] && K="$k" L="$l" E="$2" awk -F'|' '
-            (ENVIRON["E"] == "z2") != ($4 ~ /^z2:/) { next }
+        [ -n "$k" ] && [ -f "$ZALT" ] && K="$k" L="$l" awk -F'|' '
+            $4 !~ /^z2:/ { next }
             $1 == ENVIRON["K"] { a[++n] = $3 "|" $4 "|" $5 }
             ENVIRON["L"] != "" && $2 == ENVIRON["L"] { b[++m] = $3 "|" $4 "|" $5 }
             END { if (n) { for (i = 1; i <= n; i++) print a[i] } else for (i = 1; i <= m; i++) print b[i] }' "$ZALT"
@@ -1033,15 +985,11 @@ case "$1" in
                 chmod 600 "$f.tmp" && mv -f "$f.tmp" "$f"
         done
         echo "OK" ;;
-    zhist)
-        d=$(cur_net); k=${d%%"|"*}
-        [ -n "$k" ] && [ -f "$ZHIST" ] && K="$k" awk -F'|' '$1 == ENVIRON["K"]' "$ZHIST"
-        ;;
     zevents)
         n="${2:-30}"; case "$n" in ''|*[!0-9]*) n=30 ;; esac
         [ -f "$ZEVENTS" ] && tail -n "$n" "$ZEVENTS"
         ;;
-    # --- nfqws2: стратегия сети — имя файла стратегии, свои файлы (с nfqws1 не смешиваются) ---
+    # --- стратегия сети — имя файла zapret2/strategies ---
     znet2)
         d=$(cur_net); k=${d%%"|"*}
         echo "C $k|${d#*"|"}"
@@ -1052,7 +1000,7 @@ case "$1" in
         n="$2"
         note=$(printf '%s' "$3" | tr -d '\r\n|' | cut -c1-120)
         sh "$MODDIR/service.sh" --check ZAPRET2_STRATEGY "$n" 2>/dev/null && [ -f "$MODDIR/zapret2/strategies/$n.conf" ] || { echo "ERR нет такой стратегии"; exit 1; }
-        # ручной выбор — не посреди подбора и не в историю (как у znet-set)
+        # ручной выбор — не посреди подбора и не в историю: в ней — проверенные, сторож пробует их первыми
         manual=0; case "$note" in *вручную*) manual=1 ;; esac
         [ "$manual" = 1 ] && zscan_busy && { echo "ERR идёт подбор или проверка обхода — повторите, когда закончится"; exit 1; }
         d=$(cur_net); k=${d%%"|"*}; l=${d#*"|"}
@@ -1076,14 +1024,6 @@ case "$1" in
         K="$2" awk -F'|' '$1 != ENVIRON["K"]' "$ZNETS2" > "$ZNETS2.tmp" && chmod 600 "$ZNETS2.tmp" && mv -f "$ZNETS2.tmp" "$ZNETS2"
         echo "OK"
         ;;
-    znet-del)
-        [ -n "$2" ] || { echo "ERR ключ"; exit 1; }
-        zscan_busy && { echo "ERR идёт подбор или проверка обхода — повторите, когда закончится"; exit 1; }
-        [ -f "$ZNETS" ] || { echo "OK"; exit 0; }
-        K="$2" awk -F'|' '$1 != ENVIRON["K"]' "$ZNETS" > "$ZNETS.tmp" && chmod 600 "$ZNETS.tmp" && mv -f "$ZNETS.tmp" "$ZNETS"
-        echo "OK"
-        ;;
-
     # --- диагностика сети (идеи dpi-detector из ZDT-D) ----------------------
     # Всё мимо VPN, обхода и AdGuard (группа dnsproxy). Строки:
     #   R <id>|<ok|warn|bad|info>|<что>|<подробно>
@@ -1192,11 +1132,59 @@ case "$1" in
     # прокси нет. Зелёный — прокси есть и отвечает, а не «сервис точно пустит» (Gemini о регионе — страницей 200).
     # Все 8 сразу, ~5 с. Строки: H <гео-DoH из status> / R <id>|<ok|warn|bad>|<сервис>|<подробно>
     # geocheck <адрес DoH> — то же, но адреса спрашиваем прямо у этого DoH (кнопка ✓ у гео-DoH в WebUI)
+    geocheck-all)
+        # «Сравнить все гео-DoH» (WebUI): все серверы по очереди одним заданием. Перебор шёл в странице, а свёрнутое приложение её
+        # замораживает (pauseTimers) — сравнение вставало до возврата (21.12). Ход — в файл, страница читает geocheck-all-st
+        F=/data/local/tmp/vpn_tether_geoall.txt
+        p=$(cat "$F.pid" 2>/dev/null)
+        [ -n "$p" ] && kill -0 "$p" 2>/dev/null && { echo "ERR сравнение уже идёт"; exit 1; }
+        echo $$ > "$F.pid"; : > "$F"
+        trap 'rm -f "$F.pid"' EXIT
+        trap 'exit 1' INT TERM HUP
+        shift
+        for u in "$@"; do
+            echo "S $u" >> "$F"
+            VT_GEOALL=1 /system/bin/sh "$MODDIR/webctl.sh" geocheck "$u" >> "$F" 2>/dev/null
+            echo "E $u" >> "$F"
+        done
+        cat "$F"
+        ;;
+
+    geocheck-all-st)
+        # «A run» — задание ещё идёт (страница, открытая заново, подхватывает его ход), «A done» — закончено
+        F=/data/local/tmp/vpn_tether_geoall.txt
+        p=$(cat "$F.pid" 2>/dev/null)
+        if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "A run"; else echo "A done"; fi
+        cat "$F" 2>/dev/null
+        ;;
+
+    # --- добавка к гео-списку с сайта (dns/geolist.sh, DNS_GEO_AUTO) ----------
+    geolist-update)
+        # и раскладка по серверам — если гео-DoH сейчас работает (dns_geo_ups в статусе)
+        u=$(sed -n 's/^dns_geo_ups=//p' "$STATUS_FILE" 2>/dev/null)
+        if [ -n "$u" ]; then /system/bin/sh "$MODDIR/dns/geolist.sh" daily "$u" 1
+        else /system/bin/sh "$MODDIR/dns/geolist.sh" update; fi ;;
+    geolist)   # M когда|с прокси|всего / G адрес|сервисы (адрес «-» — прокси ни у кого) / L когда|сервисов|имён|откуда / A адрес DoH / N имена
+        F=/data/adb/vpn_tether_geo_map.txt
+        if [ -s "$F" ] && [ "$(sed -n '2s/^# ups //p' "$F")" = "$(sed -n 's/^dns_geo_ups=//p' "$STATUS_FILE" 2>/dev/null)" ]; then
+            sed -n '1s/^# /M /p' "$F"; sed -n '/^#/!s/^\([^|]*\)|\([^|]*\)|.*/G \1|\2/p' "$F"
+        fi
+        F=/data/adb/vpn_tether_geo_auto.txt
+        [ -s "$F" ] || { echo "L"; exit 0; }
+        sed -n '1s/^# /L /p; 2s/^# doh /A /p' "$F"
+        echo "N $(grep -v '^#' "$F" | tr '\n' ' ')"
+        ;;
+
     geocheck)
         GU="$2"
         if [ -n "$GU" ]; then
             case "$GU" in https://?*) ;; *) echo "ERR нужен адрес https://сервер/dns-query"; exit 1 ;; esac
             case "$GU" in *[!A-Za-z0-9_./:?=%-]*) echo "ERR такой адрес не проверяю"; exit 1 ;; esac
+            # свой dnsproxy на 5397 общий с фоновым сравнением (geocheck-all переживает страницу) — не сбивать его (ревью 21.12)
+            if [ -z "$VT_GEOALL" ]; then
+                p=$(cat /data/local/tmp/vpn_tether_geoall.txt.pid 2>/dev/null)
+                [ -n "$p" ] && kill -0 "$p" 2>/dev/null && { echo "ERR идёт сравнение всех гео-DoH — повторите, когда закончится"; exit 1; }
+            fi
         else
             pid=$(cat "$DNSPROXY_PID_FILE" 2>/dev/null)
             [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || { echo "ERR зашифрованный DNS модуля не запущен"; exit 1; }
@@ -1271,6 +1259,11 @@ case "$1" in
             real=$(ra "$1")
             for a in $geo; do case " $real " in *" $a "*) echo "$ip real"; return ;; esac; done
             ingoogle "$ip" && { echo "$ip google"; return; }
+            # Gemini: капча — 302 на google.com/sorry; «любой ответ — работает» её не видел (24.12)
+            if [ "$2" = gemini ]; then
+                r=$(asg "$CURL -sk -m 8 --resolve $1:443:$ip -o /dev/null -A 'Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile' -w '%{redirect_url}' https://$1/app")
+                case "$r" in *google.com/sorry*) echo "$ip captcha"; return ;; esac
+            fi
             r=$(asg "$CURL -sk -m 8 --resolve $1:443:$ip -o $T.$2.body -w '%{http_code} %{time_total}' https://$1/cdn-cgi/trace")
             code=${r%% *}; t=${r#* }
             loc=$(sed -n 's/^loc=//p' "$T.$2.body" 2>/dev/null | head -1)
@@ -1310,6 +1303,7 @@ case "$1" in
                 closed) echo "R $id|bad|$nm|гео-DoH закрыл имя ($ip)" ;;
                 real)   echo "R $id|bad|$nm|прокси нет: настоящий адрес $ip, из России закрыт" ;;
                 google) echo "R $id|bad|$nm|прокси нет: адрес Google $ip, из России закрыт" ;;
+                captcha) echo "R $id|warn|$nm|прокси $ip, но Google просит капчу: с него слишком много запросов. Лучше другой гео-DoH" ;;
                 probe)
                     if [ "$loc" = RU ]; then echo "R $id|bad|$nm|прокси нет: сервис видит Россию (адрес $ip)"
                     elif [ -z "$loc" ] && case " $ref " in *" $ip "*) false ;; *) true ;; esac; then
@@ -1349,6 +1343,55 @@ case "$1" in
             ru=$(a1 "$n" "")
             echo "host $n ${eu:--} ${ru:--}"
         done
+        ;;
+
+    chain-seg)
+        # Замер каскада по участкам (21.12, по Ozymandias 2.1.3): где тормозит — сам WARP или свой сервер. Пинг: телефон →
+        # Cloudflare через warp0, → свой сервер через warp0, → Cloudflare через warp1 (вся цепочка); скорость — 8 МБ через
+        # warp0 и через warp1. Только по туннелям (--interface, ping -I): оператору и раздаче ничего. 21.12 YOTA, FRA → SG:
+        # WARP 107 мс и 11,3 Мбит/с, до сервера 267 мс, цепочка 319 мс и 7,1 Мбит/с (по 2 МБ). 8 МБ, а не 2 (ревью 21.12):
+        # 2 МБ одним потоком при пинге 320 мс — ~7 кругов разгона TCP, потолок ~7 Мбит/с при любом канале
+        [ "$(sed -n 's/^warp_chain=//p' "$STATUS_FILE" 2>/dev/null)" = up ] && [ -d /sys/class/net/warp0 ] && [ -d /sys/class/net/warp1 ] || \
+            { echo "ERR каскад не поднят: замер — когда WARP и свой сервер работают"; exit 1; }
+        CURL=$(command -v curl) || { echo "ERR нет curl"; exit 1; }
+        G=3999; VG="$MODDIR/bin/vtgid-arm"; case "$(uname -m)" in aarch64|arm64) VG="$MODDIR/bin/vtgid-arm64" ;; esac
+        if su 0 -g $G -c true 2>/dev/null; then asg() { su 0 -g $G -c "$1" 2>/dev/null; }
+        elif [ -x "$VG" ] && "$VG" $G -c true 2>/dev/null; then asg() { "$VG" $G -c "$1" 2>/dev/null; }
+        else asg() { sh -c "$1" 2>/dev/null; }; fi
+        # средний пинг, мс (целое) или пусто
+        pavg() { ping -c 4 -i 0.3 -W 2 -I "$1" "$2" 2>/dev/null | tail -n 1 | sed -n 's#.*= [0-9.]*/\([0-9.]*\)/.*#\1#p' | awk '{ printf "%d", $1 + 0.5 }'; }
+        # Мбит/с по 8 МБ: байты / (всё время − TLS), с одним знаком; пусто — не докачалось (30 с — от 2,2 Мбит/с)
+        spd() {
+            asg "$CURL -s -k -m 30 --connect-timeout 5 --speed-time 5 --speed-limit 1024 -o /dev/null --interface $1 --resolve speed.cloudflare.com:443:162.159.140.220 -w '%{size_download} %{time_total} %{time_appconnect}' 'https://speed.cloudflare.com/__down?bytes=8000000'" | \
+                awk '$1 >= 8000000 && $2 > $3 { printf "%.1f", $1 * 8 / ($2 - $3) / 1000000 }'
+        }
+        sv=$(/system/bin/ip rule show pref 2970 2>/dev/null | sed -n 's/.*to \([0-9.]*\) .*/\1/p' | head -n 1)
+        rw=$(pavg warp0 1.1.1.1); rs=""; [ -n "$sv" ] && rs=$(pavg warp0 "$sv"); rc=$(pavg warp1 1.1.1.1)
+        sw=$(spd warp0); sc=$(spd warp1)
+        mb() { echo "$1" | tr . ,; }
+        mbs() { if [ -n "$1" ]; then echo "$(mb "$1") Мбит/с"; else echo "8 МБ не докачались"; fi; }
+        echo "R warp|$([ -n "$rw" ] && [ -n "$sw" ] && echo ok || echo warn)|До Cloudflare через WARP|пинг ${rw:-нет ответа}${rw:+ мс} · $(mbs "$sw")"
+        if [ -n "$rs" ]; then echo "R srv|ok|До своего сервера через WARP|пинг $rs мс$([ -n "$rw" ] && echo " (+$((rs - rw)) мс к WARP)")"
+        else echo "R srv|info|До своего сервера через WARP|на пинг не отвечает — участок не разделить"; fi
+        echo "R chain|$([ -n "$rc" ] && [ -n "$sc" ] && echo ok || echo warn)|Через свой сервер до Cloudflare|пинг ${rc:-нет ответа}${rc:+ мс} · $(mbs "$sc")"
+        [ -n "$rs" ] && [ -n "$rc" ] && [ "$rc" -ge "$rs" ] && echo "R leg|info|Свой сервер → Cloudflare|пинг ~$((rc - rs)) мс"
+        # где тормозит: сам WARP медленный — сервер не поможет; цепочка вдвое медленнее WARP — узкое место за WARP, но если и
+        # пинг цепочки вдвое больше — один поток на длинном пути медленнее сам по себе (far): виноват не сервер, а расстояние
+        v=$(awk -v w="$sw" -v c="$sc" -v pw="$rw" -v pc="$rc" 'BEGIN { if (w == "" || c == "") print "?"; else if (w < 3) print "warp"
+            else if (c < w / 2) { if (pw != "" && pc != "" && pc >= 2 * pw) printf "far %d %.1f", w / c + 0.5, pc / pw; else printf "srv %d", w / c + 0.5 }
+            else printf "ok %d", c * 100 / w + 0.5 }')
+        case "$v" in
+            warp) echo "R verdict|warn|Где тормозит|сам WARP ($(mb "$sw") Мбит/с) — свой сервер после него быстрее не сделает" ;;
+            far*) set -- $v; echo "R verdict|info|Где тормозит|через свой сервер в $2 раза медленнее, но и пинг в $(mb "$3") раза больше — одному потоку на длинном пути столько и выходит; быстрее — сервер ближе к площадке WARP" ;;
+            srv*) echo "R verdict|warn|Где тормозит|за WARP: через свой сервер в ${v#srv } раза медленнее$([ -n "$rs" ] && [ -n "$rw" ] && [ $((rs - rw)) -ge 150 ] && echo ", до сервера от площадки WARP +$((rs - rw)) мс") — путь WARP → сервер или сам сервер" ;;
+            ok*) echo "R verdict|ok|Где тормозит|сильного провала нет: через свой сервер ${v#ok }% скорости WARP" ;;
+            *) echo "R verdict|info|Где тормозит|не понять: замер скорости не докачался" ;;
+        esac
+        ;;
+
+    speed-hist)
+        # история скорости WARP и своего сервера (lib/warp.sh warp_hist_tick): WebUI рисует график по часам
+        tail -n 200 /data/adb/vpn_tether_speed_hist 2>/dev/null
         ;;
 
     warp-stats)
@@ -1479,8 +1522,19 @@ case "$1" in
     warp-reconnect)
         # переподключение делает демон (у него состояние туннеля); ждём, пока заберёт
         [ -n "$(daemon_pid)" ] || { echo "ERR демон не запущен"; exit 0; }
-        grep -qE '^warp=(up|starting)$' "$STATUS_FILE" 2>/dev/null || { echo "ERR WARP сейчас не поднят — переподключать нечего"; exit 0; }
+        grep -qE '^warp=(up|starting|fail)$' "$STATUS_FILE" 2>/dev/null || { echo "ERR WARP сейчас не поднят — переподключать нечего"; exit 0; }
         f="$MODDIR/warp_reconn_req"; : > "$f"
+        i=0
+        while [ -f "$f" ] && [ $i -lt 80 ]; do sleep 0.25; i=$((i + 1)); done
+        if [ -f "$f" ]; then rm -f "$f"; echo "ERR демон не ответил за 20 с"; exit 0; fi
+        echo "OK переподключаю"
+        ;;
+    fx-reconnect)
+        [ -n "$(daemon_pid)" ] || { echo "ERR демон не запущен"; exit 0; }
+        # при VPN процесс ждёт его конца готовым: снять — потом подниматься заново
+        grep -q '^vpn_up=1$' "$STATUS_FILE" 2>/dev/null && { echo "ERR включён VPN — Firefox VPN на паузе"; exit 0; }
+        grep -qE '^opera=(on|starting|fail)$' "$STATUS_FILE" 2>/dev/null || { echo "ERR Firefox VPN сейчас не запущен — переподключать нечего"; exit 0; }
+        f="$MODDIR/fx_reconn_req"; : > "$f"
         i=0
         while [ -f "$f" ] && [ $i -lt 80 ]; do sleep 0.25; i=$((i + 1)); done
         if [ -f "$f" ]; then rm -f "$f"; echo "ERR демон не ответил за 20 с"; exit 0; fi
@@ -1502,6 +1556,86 @@ case "$1" in
             echo "OK аккаунт удалён — новый создастся при следующем подъёме MASQUE (до минуты)"
         fi
         ;;
+
+    fx-status)
+        # квота — строка от vtfox: «unlimited» или «лимит остаток срок_сброса»; нет — Mozilla ещё не спрашивали
+        [ -s "$FX_DIR/session.json" ] && echo "OK yes $(head -n 1 "$FX_DIR/quota" 2>/dev/null)" || echo "OK no" ;;
+    fx-cmp)
+        # «Сравнить страны» (WebUI): скорость через каждую страну Firefox VPN. Свои процессы vtfox на своих портах и в своей папке —
+        # рабочий туннель не трогаем. Не по задержке: 27.12 у МТС Япония отвечала дольше Германии, а качала втрое быстрее. Два круга
+        # по всем странам: скорость плавает минутами, подряд замеренные два раза одной страны ничего бы не сказали.
+        # До 4 МБ и 5 с на замер — не больше ~64 МБ на всё. Строки: W страна|место (Cloudflare loc) / E страна|причина / V страна|кбит/с
+        F=/data/local/tmp/vpn_tether_fxcmp.txt; D="$FX_CMP_DIR"; CC="REC DE US JP AU ZA AR HK"
+        fx_cmp_busy && { echo "ERR сравнение уже идёт"; exit 1; }
+        [ -s "$FX_DIR/session.json" ] || { echo "ERR нет входа в аккаунт Mozilla"; exit 1; }
+        CA=/data/local/tmp/vpn_tether_op_ca.pem   # OPERA_CA в lib/opera.sh
+        [ -s "$CA" ] && [ -s "$FX_DIR/servers.json" ] || { echo "ERR сначала включите Firefox VPN и дождитесь подключения"; exit 1; }
+        case "$(uname -m)" in aarch64|arm64) a=arm64 ;; *) a=arm ;; esac
+        B="$MODDIR/bin/vtfox-$a"; VG="$MODDIR/bin/vtgid-$a"; G=3991   # OPERA_FX_GID: через обход, как рабочий туннель
+        [ -x "$B" ] || { echo "ERR нет bin/vtfox — переустановите модуль"; exit 1; }
+        if su 0 -g $G -c true 2>/dev/null; then asg() { exec su 0 -g $G -c "$1"; }
+        elif [ -x "$VG" ] && "$VG" $G -c true 2>/dev/null; then asg() { exec "$VG" $G -c "$1"; }
+        else asg() { exec sh -c "$1"; }; fi
+        fx_end() {   # в папке копия сессии — убрать при любом исходе
+            for p in $(grep -l "vpn_tether_fxcmp/" /proc/[0-9]*/cmdline 2>/dev/null); do p="${p#/proc/}"; kill "${p%/cmdline}" 2>/dev/null; done
+            rm -rf "$D"
+        }
+        echo $$ > "$F.pid"; : > "$F"
+        trap 'fx_end; rm -f "$F.pid"' EXIT
+        trap 'exit 1' INT TERM HUP
+        fx_end
+        n=18101; q=""   # тем же протоколом, что выбран: при замедленном TCP замер по нему соврал бы
+        [ "$(sed -n 's/^OPERA_FX_QUIC=//p' "$CONF" 2>/dev/null | tail -n 1 | tr -d '"')" = 1 ] && q=" -quic"
+        for c in $CC; do
+            mkdir -p "$D/$c"; chmod 700 "$D" "$D/$c"
+            cp "$FX_DIR/session.json" "$FX_DIR/servers.json" "$D/$c/"; cp "$FX_DIR/pass.jwt" "$D/$c/" 2>/dev/null
+            ( asg "SSL_CERT_FILE=$CA exec $B run -root $D/$c -socks 127.0.0.1:$n -country $c$q -tz $(date +%z)" ) < /dev/null > "$D/$c/log" 2>&1 &
+            n=$((n + 1))
+        done
+        fx_get() { curl -s --socks5-hostname "127.0.0.1:$1" -m "$2" "$3" 2>/dev/null; }
+        ok=""; n=18101
+        for c in $CC; do
+            i=0; while [ $i -lt 40 ] && ! grep -qE 'READY|ERROR' "$D/$c/log" 2>/dev/null; do sleep 0.5; i=$((i + 1)); done
+            if grep -q READY "$D/$c/log" 2>/dev/null; then
+                ok="$ok $c:$n"
+                echo "W $c|$(fx_get $n 6 https://www.cloudflare.com/cdn-cgi/trace | sed -n 's/^loc=\([A-Z]*\).*/\1/p')" >> "$F"
+            else echo "E $c|не подключилась" >> "$F"; fi
+            n=$((n + 1))
+        done
+        for r in 1 2; do
+            for c in $ok; do
+                set -- $(curl -s --socks5-hostname "127.0.0.1:${c#*:}" -m 5 -o /dev/null -w '%{size_download} %{time_starttransfer} %{time_total}' "https://speed.cloudflare.com/__down?bytes=4000000" 2>/dev/null)
+                # секунды с дробью -> мс (awk на старых Android нет); скорость — без ожидания первого байта
+                ms=0; for t in "$3" "-$2"; do
+                    x="${t#-}"; f="${x#*[.,]}000"; f="${f%"${f#???}"}"; x="${x%%[.,]*}"
+                    case "$x$f" in *[!0-9]*) continue ;; esac
+                    f=$(( ${x:-0} * 1000 + 1$f - 1000 )); [ "$t" = "$3" ] && ms=$((ms + f)) || ms=$((ms - f))
+                done
+                sz="${1%%[.,]*}"; case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
+                [ "$ms" -gt 0 ] && v=$((sz * 8 / ms)) || v=0
+                echo "V ${c%:*}|$v" >> "$F"
+            done
+        done
+        cat "$F" ;;
+    fx-cmp-st)   # «A run» — замер ещё идёт (в том числе с прошлого открытия страницы), «A done» — нет
+        F=/data/local/tmp/vpn_tether_fxcmp.txt
+        if fx_cmp_busy; then echo "A run"; else echo "A done"; fi
+        cat "$F" 2>/dev/null ;;
+    fx-import|fx-logout)
+        if [ "$1" = fx-import ]; then
+            # пишет сам vtfox: формат и проверка в одном месте; ключ — через stdin, в журнал не попадает
+            b="$MODDIR/bin/vtfox-arm"; case "$(uname -m)" in aarch64|arm64) b="$MODDIR/bin/vtfox-arm64" ;; esac
+            [ -x "$b" ] || { echo "ERR нет bin/vtfox — переустановите модуль"; exit 1; }
+            case "$2$3" in ''|*[!0-9a-fA-F]*) echo "ERR это не сессия Mozilla"; exit 1 ;; esac
+            r=$(printf '{"uid":"%s","session_token":"%s"}' "$2" "$3" | "$b" import -root "$FX_DIR")
+            [ "$r" = "OK" ] || { echo "${r:-ERR vtfox не запустился}"; exit 1; }
+        else
+            rm -rf "$FX_CMP_DIR"   # копия сессии от замера, прерванного выключением
+            rm -f "$FX_DIR/session.json" "$FX_DIR/pass.jwt" "$FX_DIR/quota" || { echo "ERR не удалось удалить"; exit 1; }
+        fi
+        # живой клиент держит прежний аккаунт: снять, демон запустит заново
+        for p in $(grep -l "bin/vtfox-" /proc/[0-9]*/cmdline 2>/dev/null); do p="${p#/proc/}"; kill "${p%/cmdline}" 2>/dev/null; done
+        echo "OK" ;;
 
     warp-list|warp-gen|warp-import|warp-del|warp-export|warp-save|warp-saveall|warp-i1gen|warp-i1list|warp-i1del)
         sh "$MODDIR/warp/warp.sh" "${1#warp-}" "$2" "$3" ;;
