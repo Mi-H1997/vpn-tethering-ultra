@@ -79,11 +79,16 @@ doh_meta() {   # имя -> 0, если Мета (с поддоменами)
     return 1
 }
 doh_ip() {   # имя таймаут [сколько адресов]
-    local u r e=""
+    local u r e="" i
     doh_meta "$1" && e="https://8.8.8.8/resolve?name=$1&type=A&edns_client_subnet=$META_ECS"
-    for u in $e "https://1.1.1.1/dns-query?name=$1&type=A" "https://8.8.8.8/resolve?name=$1&type=A"; do
-        r=$(curl -s -m "$2" --capath "$CA" -H 'accept: application/dns-json' "$u" 2>/dev/null | grep -oE '"data":"[0-9.]+"' | head -n "${3:-1}" | grep -oE '[0-9.]+')
-        [ -n "$r" ] && { echo "$r"; return 0; }
+    # свой VPN: запрос адреса уходил в туннель, и адреса были для страны VPN, а не для сети оператора, которую проверяем
+    # (v1.0.0) — сначала через неё; закрыла DoH — как раньше
+    for i in ${DOH_IF:+"$DOH_IF"} ""; do
+        for u in $e "https://1.1.1.1/dns-query?name=$1&type=A" "https://8.8.8.8/resolve?name=$1&type=A"; do
+            r=$(curl -s -m "$([ -n "$i" ] && echo 4 || echo "$2")" ${i:+--interface "$i"} --capath "$CA" -H 'accept: application/dns-json' "$u" 2>/dev/null | grep -oE '"data":"[0-9.]+"' | head -n "${3:-1}" | grep -oE '[0-9.]+')
+            [ -n "$r" ] && { echo "$r"; return 0; }
+        done
+        [ -n "$DOH_ONLY" ] && return 1
     done
     return 1
 }
@@ -410,6 +415,17 @@ if [ "$MODE" = sites ] && [ "$ZSCAN_AUTO" = 1 ] && wave_recent 60; then
 fi
 [ -n "$WAN" ] || { st state=error msg="модуль ещё не видел сеть оператора"; exit 1; }
 ip -4 addr show "$WAN" 2>/dev/null | grep -q "inet " || { st state=error msg="у $WAN нет адреса — сеть только что сменилась? Повторите через полминуты"; exit 1; }
+# Проверки идут с привязкой к сети оператора (curl --interface), мимо любого VPN. Не верим на слово (v1.0.0): если вместо
+# сети оператора туннель или маршрут всё-таки ведёт в него — открылось бы всё при любой стратегии, и итог был бы ни о чём
+case "$WAN" in tun*|wg*|awg*|ppp*|warp*|vpn*) st state=error msg="вижу только VPN ($WAN), а не сеть оператора — выключите VPN и повторите"; exit 1 ;; esac
+rt_dev() { ip -4 route get 1.1.1.1 $1 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i+1); exit } }'; }
+_rd=$(rt_dev "oif $WAN")
+[ -z "$_rd" ] || [ "$_rd" = "$WAN" ] || { st state=error msg="проверки ушли бы через VPN ($_rd), а не через сеть оператора — выключите VPN и повторите"; exit 1; }
+DOH_IF=""
+if [ "$(rt_dev "")" != "$WAN" ]; then
+    # закрыт DoH в этой сети — узнаём один раз, а не по таймауту на каждый сайт
+    DOH_IF="$WAN"; [ -n "$(DOH_ONLY=1 doh_ip ya.ru 4)" ] || DOH_IF=""
+fi
 [ -x "$NQ2" ] && [ -f "$MODDIR/zapret2/lua/zapret-lib.lua" ] || { st state=error msg="нет nfqws2 или его Lua"; exit 1; }
 mkdir -p "$TMP"
 # Сеть, в которой подбираем: лучшая стратегия запоминается для неё
@@ -1292,7 +1308,24 @@ pick() {
     }' "$OUT.results"
 }
 BEST=$(pick)
-if [ "$PERNET" = "1" ] && [ -n "$BEST" ]; then
+# Хотя бы половина прогонов открыла всё (v1.0.0; не все: часть стратегий ломает сайты сама): закрытые сайты подбор напрямую не спрашивает (от таких запросов
+# на YOTA начинались волны Google), а считает закрытыми, и там, где их не закрывают, максимум был бы у любой стратегии. Спрашиваем без обхода два
+# сайта не из Google. Открылись оба — сравнивать нечего: ничего не запоминаем и так и говорим
+OPEN_DIRECT=0
+if [ -z "$SITES_ARG" ] && [ "$MODE0" != check ] && [ -s "$OUT.results" ] && \
+   awk -F'|' '$7 !~ /^nfqws: / { n++; if ($1 == $2) f++ } END { exit !(n >= 3 && f * 2 >= n) }' "$OUT.results"; then
+    st stage="проверяю, закрыты ли сайты вообще"
+    grep -E '^(rutracker\.org|discord\.com|www\.linkedin\.com) ' "$TMP/ips" | head -n 2 > "$TMP/ips.od"
+    _n=0
+    while read -r h ip; do
+        _c=$(curl -s -o /dev/null -m 6 --interface "$WAN" --capath "$CA" --resolve "$h:443:$ip" -w '%{http_code}' "https://$h/" </dev/null 2>/dev/null)
+        [ -n "$_c" ] && [ "$_c" != 000 ] && _n=$((_n + 1))
+    done < "$TMP/ips.od"
+    [ "$_n" = 2 ] && OPEN_DIRECT=1
+fi
+if [ "$OPEN_DIRECT" = 1 ]; then
+    MSG="здесь сайты открываются и без обхода — сравнивать стратегии не на чем, оставил прежнюю"
+elif [ "$PERNET" = "1" ] && [ -n "$BEST" ]; then
     if [ -z "${NETID%%"|"*}" ]; then
         MSG="не понял, что за сеть — стратегия не запомнена, примени вручную"
     elif [ "$AUTOPICK" = 0 ]; then
@@ -1331,7 +1364,7 @@ hist_save() {
 }
 if [ -z "$SITES_ARG" ] && [ "$MODE0" != check ] && \
    { [ "$MODE" = quick ] || [ "$MODE" = full ]; } && \
-   [ "$(sh "$ZDIR/netid.sh" "$WAN" 2>/dev/null | head -1)" = "$NETID" ]; then
+   [ "$OPEN_DIRECT" = 0 ] && [ "$(sh "$ZDIR/netid.sh" "$WAN" 2>/dev/null | head -1)" = "$NETID" ]; then
     hist_save
 fi
 

@@ -21,6 +21,10 @@ st=$(sed -n 's/^[[:space:]]*TETHER_STEALTH[[:space:]]*=[[:space:]]*["'\'']*\([01
         if command -v device_config >/dev/null 2>&1 && grep -q '^bpf=' "$F"; then
             case "$b" in ""|null) device_config delete tethering override_bpf_offload ;; *) device_config put tethering override_bpf_offload "$b" ;; esac
         fi
+        c=$(sed -n 's/^bpfc=//p' "$F")
+        if grep -q '^bpfc=' "$F"; then
+            case "$c" in ""|null) device_config delete connectivity override_tether_enable_bpf_offload ;; *) device_config put connectivity override_tether_enable_bpf_offload "$c" ;; esac
+        fi
     fi
     [ "$st" = "0" ] || settings delete global tether_dun_required
     # временные файлы модуля; настройки в /data/adb/vpn_tether* оставляем —

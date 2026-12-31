@@ -42,8 +42,8 @@ android {
         applicationId = "io.github.jagkubarev.vpntether"
         minSdk = 26          // Android 8.0 (MT6580 — 8.1)
         targetSdk = 35   // 36 требует своих отступов и «Назад» в окнах WebUI и входа
-        versionCode = 200
-        versionName = "2.0.0"
+        versionCode = 201
+        versionName = "2.0.1"
     }
 
     signingConfigs {

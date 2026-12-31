@@ -223,6 +223,15 @@ fun StrategyPage(back: () -> Unit) {
     }
 }
 
+private class StratRun(val name: String, val ok: Int, val total: Int, val broken: Int, val ms: Long, val runs: Int)
+
+/** Лучших модуль перепроверяет: у стратегии несколько строк. Показываем одну, по худшему прогону, как выбирает сам модуль. */
+private fun bestRuns(rows: List<List<String>>): List<StratRun> = rows.filter { it.getOrNull(6)?.startsWith("nfqws: ") != true }
+    .groupBy { it[4] }.map { (k, v) ->
+        val worst = v.minBy { it[0].toIntOrNull() ?: 0 }
+        StratRun(k.removePrefix("z2:"), worst[0].toIntOrNull() ?: 0, worst[1].toIntOrNull() ?: 0, v.maxOf { it[2].toIntOrNull() ?: 0 }, v.sumOf { it[3].toLongOrNull() ?: 0 } / v.size, v.size)
+    }.sortedWith(compareBy({ -it.ok }, { it.broken }, { -it.runs }, { it.ms })).take(5)
+
 /** Подбор стратегии: идёт в модуле, приложение можно закрыть. */
 @Composable
 private fun PickPanel(onDone: () -> Unit) {
@@ -262,10 +271,13 @@ private fun PickPanel(onDone: () -> Unit) {
                 if (total > 0) LinearProgressIndicator({ done / total.toFloat() }, Modifier.fillMaxWidth().padding(top = 12.dp)) else LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
                 if (total > 0) Text("$done из $total", Modifier.padding(top = 4.dp), style = ty.bodySmall, color = cs.onSurfaceVariant)
             }
-            if (s["state"] != null) rows.sortedWith(compareBy({ -(it[0].toIntOrNull() ?: 0) }, { it[2].toIntOrNull() ?: 0 }, { it[3].toLongOrNull() ?: 0 })).take(5).forEach { r ->
+            if (s["state"] != null) remember(rows) { bestRuns(rows) }.forEach { r ->
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    Text(r[4].removePrefix("z2:"), Modifier.weight(1f), style = ty.bodyMedium)
-                    Text("${r[0]} из ${r[1]}", style = ty.bodyMedium.merge(Digits), color = if (r[0] == r[1]) LocalExtra.current.good else cs.onSurfaceVariant)
+                    Column(Modifier.weight(1f)) {
+                        Text(r.name, style = ty.bodyMedium)
+                        if (r.runs > 1) Text("Проверена ${r.runs} ${if (r.runs in 2..4) "раза" else "раз"}", style = ty.bodySmall, color = cs.onSurfaceVariant)
+                    }
+                    Text("${r.ok} из ${r.total}", style = ty.bodyMedium.merge(Digits), color = if (r.ok == r.total) LocalExtra.current.good else cs.onSurfaceVariant)
                 }
             }
             Row(Modifier.padding(top = 14.dp), Arrangement.spacedBy(10.dp)) {

@@ -472,7 +472,8 @@ cleanup_on_exit() {
     dnsproxy_exempt_down   # dnsproxy_stop его больше не снимает (группа — и у WARP)
     dnsproxy_port_guard_down
     [ -n "$keep" ] || { dns_hold_off; guard_down; }
-    restore_hw_offload
+    # перезапуск: настройку не возвращаем — раздача, включённая в эти секунды, пошла бы через модем (v1.0.0)
+    restart_flag_fresh || restore_hw_offload
     block_down
     warp_down "выход"
     warp_fx_down
@@ -575,6 +576,7 @@ monitor_loop() {
         # Tethering перевешивает BPF-фильтры при смене аплинка: раздача и WAN —
         # каждый цикл (1-2 вызова tc), все интерфейсы — раз в ~30с
         if [ $((_loop_count % 15)) -eq 11 ]; then
+            offload_watch
             bpf_offload_detach
         elif [ -n "$LAST_TETHER_IFACES$LAST_WAN_IFACE" ]; then
             bpf_offload_detach $LAST_TETHER_IFACES $LAST_WAN_IFACE

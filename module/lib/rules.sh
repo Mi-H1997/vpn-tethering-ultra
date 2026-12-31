@@ -39,28 +39,93 @@ flush_conntrack() {
     return 1
 }
 
+# --- Аппаратное ускорение раздачи (HAL: модем, у Qualcomm — IPA) ---
+# 31.12, Nothing A065: оно оставалось включённым, и крупные пакеты к ноутбуку пропадали мимо ядра — сайты висели после TLS и
+# через VPN, и напрямую; выключили вручную — заработало. Модуль писал «disabled», но: (1) на загрузке демон стартует раньше
+# system_server, settings отвечает «Can't find service», а ошибка уходила в /dev/null; (2) перезапуск демона возвращал
+# прежнее значение; (3) ключ BPF был не тот (tethering/override_bpf_offload Android не читает). Теперь: ждём службу, читаем
+# обратно, следим в цикле. HAL читает настройку только при включении раздачи: уже работает — выключит лишь перезапуск раздачи.
+# BPF-ключ Tethering читает при своём запуске, то есть с перезагрузки телефона; до неё фильтры снимает bpf_offload_detach
+OFFLOAD_BPF_KEY="override_tether_enable_bpf_offload"   # раздел connectivity (проверено на Android 16)
+OFFLOAD_SET=0            # 1 — настройка прочитана обратно выключенной
+OFFLOAD_HAL=""           # started / stopped / disabled / none — последнее, что сказал Tethering
+OFFLOAD_HAL_WARNED=0
+OFFLOAD_BG=""            # фоновое ожидание службы на загрузке: пока идёт, пишет только оно
+offload_get() {          # значение или null; служба ещё не поднялась — код 1
+    local v
+    v=$(settings get global tether_offload_disabled 2>/dev/null)
+    case "$v" in null|[0-9]*) echo "$v" ;; *) return 1 ;; esac
+}
+# записать и прочитать обратно; 1 — службы ещё нет или не записалось
+offload_put() {
+    local v
+    v=$(offload_get) || return 1
+    [ -f "$OFFLOAD_SAVE_FILE" ] || echo "setting=$v" > "$OFFLOAD_SAVE_FILE"
+    [ "$v" = 1 ] || settings put global tether_offload_disabled 1 >/dev/null 2>&1
+    if command -v device_config >/dev/null 2>&1; then
+        grep -q '^bpfc=' "$OFFLOAD_SAVE_FILE" 2>/dev/null || \
+            echo "bpfc=$(device_config get connectivity $OFFLOAD_BPF_KEY 2>/dev/null)" >> "$OFFLOAD_SAVE_FILE"
+        [ "$(device_config get connectivity $OFFLOAD_BPF_KEY 2>/dev/null)" = false ] || \
+            device_config put connectivity $OFFLOAD_BPF_KEY false >/dev/null 2>&1
+        # ключ до v1.0.0: его никто не читает
+        [ "$(device_config get tethering override_bpf_offload 2>/dev/null)" = false ] && \
+            device_config delete tethering override_bpf_offload >/dev/null 2>&1
+    fi
+    [ "$(offload_get)" = 1 ]
+}
 disable_hw_offload() {
-    [ "$DISABLE_HW_OFFLOAD" = "1" ] || return 0
+    [ "$DISABLE_HW_OFFLOAD" = "1" ] || { restore_hw_offload; return 0; }
     if ! command -v settings >/dev/null 2>&1; then
-        log "WARNING: no settings binary, HW offload left as-is"
+        log "WARNING: ускорение раздачи: нет команды settings — выключить не могу, выключите в «Для разработчиков»"
         return 1
     fi
-    if [ ! -f "$OFFLOAD_SAVE_FILE" ]; then
-        {
-            echo "setting=$(settings get global tether_offload_disabled 2>/dev/null)"
-            command -v device_config >/dev/null 2>&1 && \
-                echo "bpf=$(device_config get tethering override_bpf_offload 2>/dev/null)"
-        } > "$OFFLOAD_SAVE_FILE" 2>/dev/null
-    fi
-    settings put global tether_offload_disabled 1 2>/dev/null
-    command -v device_config >/dev/null 2>&1 && \
-        device_config put tethering override_bpf_offload false 2>/dev/null
-    # На A13+ BPF offload этим не выключается (A15: mIsBpfEnabled: true) —
-    # его снимает bpf_offload_detach. Раньше здесь был dumpsys-чек, но при
-    # загрузке раздача ещё не поднята, и в логе было ложное "HAL + BPF".
-    log "HW tethering offload disabled (HAL); BPF offload: снимаю tc-фильтры Tethering"
     bpf_offload_detach
+    if offload_put; then
+        OFFLOAD_SET=1
+        log "Ускорение раздачи (модем): выключено в настройках Android, проверено"
+    else
+        # загрузка телефона: выключить, как только поднимется служба, не дожидаясь цикла, — до того, как включат раздачу
+        log "Ускорение раздачи: служба настроек Android ещё не поднялась — выключу, как ответит"
+        ( n=0; while [ $n -lt 180 ]; do offload_put && exit 0; sleep 1; n=$((n + 1)); done ) </dev/null >/dev/null 2>&1 &
+        OFFLOAD_BG=$!
+    fi
     return 0
+}
+# что говорит сам Tethering: последняя запись о HAL в его журнале. Строка «Offload disabled» — это только настройка: HAL,
+# запущенный до неё, при этом работает
+offload_hal_parse() {
+    awk '/Offload HALs started/ { on = 1 } /tethering offload started/ { h = "started" } /tethering offload stopped/ { h = "stopped" }
+         /tethering offload disabled/ { h = "disabled" } /No tethering offload HAL/ { h = "none" }
+         END { print on ? "started" : h }'
+}
+# раз в ~30 с и после каждого перехода: настройка на месте, HAL не работает
+offload_watch() {
+    [ "$DISABLE_HW_OFFLOAD" = "1" ] || return 0
+    local v h
+    [ -n "$OFFLOAD_BG" ] && { kill -0 "$OFFLOAD_BG" 2>/dev/null && return 0; OFFLOAD_BG=""; }
+    v=$(offload_get) || return 0
+    if [ "$v" = 1 ]; then
+        [ "$OFFLOAD_SET" = 1 ] || log "Ускорение раздачи (модем): выключено в настройках Android, проверено"
+        OFFLOAD_SET=1
+    else
+        [ "$OFFLOAD_SET" = 1 ] && log "WARNING: ускорение раздачи снова включили в настройках Android ($v) — выключаю"
+        if offload_put; then
+            OFFLOAD_SET=1
+        else
+            [ "$OFFLOAD_SET" = fail ] || log "WARNING: ускорение раздачи (модем) не выключается — выключите сами: «Для разработчиков» -> «Аппаратное ускорение в режиме модема»"
+            OFFLOAD_SET=fail
+        fi
+    fi
+    [ -n "$LAST_TETHER_IFACES" ] || { OFFLOAD_HAL=""; OFFLOAD_HAL_WARNED=0; return 0; }
+    h=$(dumpsys -t 5 tethering 2>/dev/null | offload_hal_parse)
+    [ -n "$h" ] && OFFLOAD_HAL="$h"     # запись могла уйти из журнала Tethering — держим прежнее
+    if [ "$OFFLOAD_HAL" = started ]; then
+        [ "$OFFLOAD_HAL_WARNED" = 1 ] || log "WARNING: ускорение раздачи в модеме РАБОТАЕТ (раздачу включили раньше, чем модуль его выключил): часть пакетов идёт мимо VPN и правил, сайты могут зависать. Выключите и включите раздачу один раз"
+        OFFLOAD_HAL_WARNED=1
+    else
+        [ "$OFFLOAD_HAL_WARNED" = 1 ] && log "Ускорение раздачи в модеме больше не работает"
+        OFFLOAD_HAL_WARNED=0
+    fi
 }
 
 # --- BPF tethering offload (Android 13+) ---
@@ -106,6 +171,7 @@ bpf_offload_detach() {   # [iface...]; без аргументов — все и
 }
 
 restore_hw_offload() {
+    [ -n "$OFFLOAD_BG" ] && kill "$OFFLOAD_BG" 2>/dev/null
     [ -f "$OFFLOAD_SAVE_FILE" ] || return 0
     local line key val
     while IFS= read -r line || [ -n "$line" ]; do
@@ -121,6 +187,11 @@ restore_hw_offload() {
                 case "$val" in
                     ""|null) device_config delete tethering override_bpf_offload 2>/dev/null ;;
                     *)       device_config put tethering override_bpf_offload "$val" 2>/dev/null ;;
+                esac ;;
+            bpfc)
+                case "$val" in
+                    ""|null) device_config delete connectivity $OFFLOAD_BPF_KEY >/dev/null 2>&1 ;;
+                    *)       device_config put connectivity $OFFLOAD_BPF_KEY "$val" 2>/dev/null ;;
                 esac ;;
         esac
     done < "$OFFLOAD_SAVE_FILE"
@@ -1048,6 +1119,12 @@ rules_check() {
         ok="$ok обход:$ZAPRET_STATE"
     fi
     [ -n "$RELAY_ON" ] && ok="$ok ретранслятор"
+    if [ "$DISABLE_HW_OFFLOAD" = 1 ]; then
+        offload_watch
+        if [ "$OFFLOAD_SET" != 1 ]; then miss="$miss ускорение-не-выключено-в-настройках"
+        elif [ "$OFFLOAD_HAL" = started ]; then miss="$miss ускорение-модема-ещё-работает"
+        else ok="$ok ускорение:выкл${OFFLOAD_HAL:+/$OFFLOAD_HAL}"; fi
+    fi
     if [ -n "$miss" ]; then
         log "WARNING: проверка правил (режим $VPN_TETHER_MODE, tun $TUN_NAME): нет$miss; есть:$ok"
     else

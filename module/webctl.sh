@@ -424,6 +424,15 @@ case "$1" in
             echo; echo "=== раздача: устройства (MTU, адреса)"
             ip -o link 2>/dev/null | awk -F': ' '$2 ~ /^(tun|wg|awg|vpn|rndis|ncm|usb|wlan|swlan|ap|softap|eth|rmnet_data|ccmni|bt-pan|warp)/ { split($2, a, "@"); m = $3; sub(/.*mtu /, "", m); sub(/ .*/, "", m); st = ($3 ~ /UP/) ? "UP" : "down"; print a[1], "mtu", m, st }'
             ip -o -4 addr 2>/dev/null | awk '{ print $2, $4 }' | grep -vE '^(lo|dummy)'
+            echo; echo "=== аппаратное ускорение раздачи (HAL модема и BPF; должно быть выключено)"
+            echo "tether_offload_disabled=$(settings get global tether_offload_disabled 2>&1)  (1 — выключено)"
+            echo "connectivity/override_tether_enable_bpf_offload=$(device_config get connectivity override_tether_enable_bpf_offload 2>&1)  (false — выключено с перезагрузки)"
+            echo "сохранено до модуля: $(tr '\n' ' ' < /data/local/tmp/vpn_tether_offload_orig 2>/dev/null)"
+            dumpsys -t 8 tethering 2>/dev/null | grep -iE 'offload (started|stopped|disabled|HAL)|HALs|IsBpfEnabled|enableBpfOffload: ' | cut -c1-200 | tail -n 25
+            for i in $(ls /sys/class/net 2>/dev/null); do tc filter show dev "$i" ingress 2>/dev/null | grep -o 'schedcls_tether[a-z0-9_]*' | sed "s/^/tc $i: /"; done
+            ps -A -o PID,NAME 2>/dev/null | grep -iE 'ipacm|offload|tetheroffload'
+            grep -iE '^ipa|rndis_ipa' /proc/modules 2>/dev/null | cut -c1-80
+            for i in /sys/class/net/*ipa* /sys/class/net/rndis* /sys/class/net/ncm*; do [ -d "$i" ] && echo "${i##*/}: принято $(cat "$i/statistics/rx_packets")/$(cat "$i/statistics/rx_bytes") отправлено $(cat "$i/statistics/tx_packets")/$(cat "$i/statistics/tx_bytes") отброшено $(cat "$i/statistics/tx_dropped")"; done
             echo; echo "=== маршруты: таблицы из ip rule (раздача и VPN)"
             for t in $(ip rule 2>/dev/null | awk '/iif (rndis|ncm|usb|wlan|swlan|ap|softap|eth|bt-pan)|lookup (1977|tun|wg)/ { print $NF }' | sort -u); do echo "table $t:"; ip route show table "$t" 2>/dev/null | head -n 10; done
             echo; echo "=== очереди NFQUEUE (очередь, pid, ждут, режим, размер, отброшено ядром, отброшено nfqws, посл. id)"
