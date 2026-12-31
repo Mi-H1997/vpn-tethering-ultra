@@ -334,6 +334,7 @@ cleanup_all_rules() {
     dns_geo_block_off
     dns_meta_fix_off
     yt_race_t_off       # гонки раздаче: цикл поставит снова, если раздача напрямую
+    tether_health_off   # счётчики раздачи: цикл поставит снова под новый туннель
 
     # Восстанавливаем оригинальный MTU перед сбросом
     # только тому же tun: если VPN-приложение пересоздало tun0 (смена
@@ -378,7 +379,9 @@ cleanup_all_rules() {
     $ip6tables -D FORWARD -j DROP 2>/dev/null
     $ip6tables -D FORWARD -j REJECT --reject-with icmp6-no-route 2>/dev/null
 
-    $iptables -D FORWARD -m conntrack --ctstate INVALID -j DROP 2>/dev/null || true
+    $iptables -D FORWARD -m conntrack --ctstate INVALID -j DROP 2>/dev/null || true   # до fork7
+    _n=0; while [ $_n -lt 8 ] && $iptables -D FORWARD -j "$CHAIN_INV" 2>/dev/null; do _n=$((_n + 1)); done
+    $iptables -F "$CHAIN_INV" 2>/dev/null; $iptables -X "$CHAIN_INV" 2>/dev/null
 
     $ip route flush cache 2>/dev/null
 
@@ -706,8 +709,17 @@ myvpn_is_tun || { $ip link set dev "$TUN_NAME" mtu "$tun_mtu" 2>/dev/null && \
     # Из ветки B: INVALID (out-of-window после реконнекта) дропаем до всего —
     # иначе такие пакеты проваливаются в глобальный ACCEPT и утекают напрямую.
     # Вставляем ПОСЛЕДНИМ с -I 1, чтобы гарантированно встать первым.
-    $iptables -C FORWARD -m conntrack --ctstate INVALID -j DROP 2>/dev/null || \
-        $iptables -I FORWARD 1 -m conntrack --ctstate INVALID -j DROP
+    # Только мимо туннеля (fork7): в tun и из него утечки нет, а conntrack телефона считает «вне окна» часть пакетов
+    # пользовательских TCP-стеков VPN-клиентов. 31.12 (Nothing A065, ноутбук по USB) — и через Incy, и через свой VPN:
+    # TLS-рукопожатие проходит (влезает в начальное окно), ответ на запрос не приходит, «вечная загрузка». В «Напрямую»
+    # этого правила нет — там всё работало
+    $iptables -D FORWARD -m conntrack --ctstate INVALID -j DROP 2>/dev/null
+    $iptables -N "$CHAIN_INV" 2>/dev/null
+    $iptables -F "$CHAIN_INV"
+    $iptables -A "$CHAIN_INV" -i "$TUN_NAME" -j RETURN
+    $iptables -A "$CHAIN_INV" -o "$TUN_NAME" -j RETURN
+    $iptables -A "$CHAIN_INV" -m conntrack --ctstate INVALID -j DROP
+    $iptables -C FORWARD -j "$CHAIN_INV" 2>/dev/null || $iptables -I FORWARD 1 -j "$CHAIN_INV"
 
 
     # Правила встали — переводим kill-switch из hard в armed:
@@ -921,4 +933,75 @@ nfq_rivals_check() {
     NFQ_RIVALS_LOGGED="$NFQ_RIVALS"
     [ -n "$NFQ_RIVALS" ] && log "WARNING: весь трафик забирает себе чужая программа через NFQUEUE ($NFQ_RIVALS): с ней не работают обход, Firefox VPN и WARP. Выключите этот модуль; TTL раздачи умеет «Скрытие раздачи»"
     phone_status_refresh
+}
+
+# ============================================================================
+# Здоровье раздачи через VPN (fork7) — раз в ~30 с, только журнал, ничего не меняет.
+# По логам 31.12 нельзя было понять, где теряется трафик ПК: свой VPN адрес ПК не видит (MASQUERADE), счётчиков не было.
+# Счётчики пакетов в mangle FORWARD: раздача -> туннель и обратно. И отбросы самого модуля: kill-switch (мимо туннеля)
+# и INVALID мимо туннеля. WARNING — когда началось и раз в 10 мин, пока длится; «снова идут» — когда прошло.
+# ============================================================================
+CHAIN_TH="VPN_TETHER_HEALTH"
+TH_SIG=""; TH_UP=0; TH_DN=0; TH_GD=0; TH_INV=0; TH_TS=0; TH_BAD=""; TH_WARN_TS=0; TH_SUM_TS=0; TH_SUM_UP=0; TH_SUM_DN=0
+
+tether_health_off() {
+    local _n=0
+    while [ $_n -lt 8 ] && $iptables -t mangle -D FORWARD -j "$CHAIN_TH" 2>/dev/null; do _n=$((_n + 1)); done
+    $iptables -t mangle -F "$CHAIN_TH" 2>/dev/null; $iptables -t mangle -X "$CHAIN_TH" 2>/dev/null
+    TH_SIG=""; TH_BAD=""
+}
+
+_th_drops() {   # <цепочка filter> — сумма пакетов DROP
+    $iptables -L "$1" -nvx 2>/dev/null | awk '$3 == "DROP" { s += $1 } END { print s + 0 }'
+}
+
+tether_health() {
+    local sig now cnt up dn gd inv du dd dg di dt bad="" i
+    if [ "$VPN_TETHER_MODE" != on ] || [ -z "$LAST_TETHER_IFACES" ] || ! vpn_up_now; then
+        [ -n "$TH_SIG" ] && tether_health_off
+        return 0
+    fi
+    now=$(date +%s)
+    sig="$TUN_NAME|$LAST_TETHER_IFACES"
+    if [ "$sig" != "$TH_SIG" ] || ! $iptables -t mangle -C FORWARD -j "$CHAIN_TH" 2>/dev/null; then
+        tether_health_off
+        $iptables -t mangle -N "$CHAIN_TH" 2>/dev/null
+        for i in $LAST_TETHER_IFACES; do
+            $iptables -t mangle -A "$CHAIN_TH" -i "$i" -o "$TUN_NAME" -j RETURN 2>/dev/null
+            $iptables -t mangle -A "$CHAIN_TH" -i "$TUN_NAME" -o "$i" -j RETURN 2>/dev/null
+        done
+        $iptables -t mangle -A FORWARD -j "$CHAIN_TH" 2>/dev/null || return 0
+        TH_SIG="$sig"; TH_UP=0; TH_DN=0; TH_TS=$now; TH_SUM_TS=$now; TH_SUM_UP=0; TH_SUM_DN=0
+        TH_GD=$(_th_drops "$CHAIN_GUARD"); TH_INV=$(_th_drops "$CHAIN_INV")
+        return 0
+    fi
+    # нечётные строки — к туннелю, чётные — из него
+    cnt=$($iptables -t mangle -L "$CHAIN_TH" -nvx 2>/dev/null | awk '$3 == "RETURN" { if (n++ % 2) r += $1; else q += $1 } END { print q + 0, r + 0 }')
+    set -- $cnt
+    up=${1:-0}; dn=${2:-0}
+    gd=$(_th_drops "$CHAIN_GUARD"); inv=$(_th_drops "$CHAIN_INV")
+    du=$((up - TH_UP)); dd=$((dn - TH_DN)); dg=$((gd - TH_GD)); di=$((inv - TH_INV)); dt=$((now - TH_TS))
+    TH_UP=$up; TH_DN=$dn; TH_GD=$gd; TH_INV=$inv; TH_TS=$now
+    if [ "$du" -ge 20 ] && [ "$dd" -eq 0 ]; then
+        bad="раздача шлёт в $TUN_NAME ($du пак. за $dt с), а из туннеля к ней ничего — VPN не отвечает раздаче"
+    elif [ "$GUARD_STATE" = armed ] && [ "$dg" -ge 10 ]; then
+        bad="kill-switch выбросил $dg пак. раздачи за $dt с: они шли мимо $TUN_NAME (маршрут раздачи не в туннель)"
+    elif [ "$di" -ge 10 ]; then
+        bad="выброшено $di пак. раздачи с ctstate INVALID мимо туннеля за $dt с"
+    fi
+    if [ -n "$bad" ]; then
+        if [ -z "$TH_BAD" ] || [ $((now - TH_WARN_TS)) -ge 600 ]; then
+            log "WARNING: раздача через VPN: $bad"
+            TH_WARN_TS=$now
+        fi
+        TH_BAD=1
+    elif [ -n "$TH_BAD" ]; then
+        log "WARNING: раздача через VPN: снова в порядке (к туннелю $du пак., обратно $dd за $dt с)"
+        TH_BAD=""
+    fi
+    # подробный журнал: сводка раз в 10 мин
+    if [ $((now - TH_SUM_TS)) -ge 600 ]; then
+        log "Раздача через $TUN_NAME за $(( (now - TH_SUM_TS) / 60 )) мин: к туннелю $((up - TH_SUM_UP)) пак., обратно $((dn - TH_SUM_DN)) пак."
+        TH_SUM_TS=$now; TH_SUM_UP=$up; TH_SUM_DN=$dn
+    fi
 }

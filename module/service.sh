@@ -813,6 +813,12 @@
 #   соединений ПК, по 2–3 подряд. Теперь сторож ждёт: правило ядро держит «[detached]» и возвращает само, устройства без
 #   адреса пропускаем. ip rule show — ip_rule_dump: неполный или с ошибкой дамп читаем заново, по нему не решаем.
 #   Стенд: wlan1 удалён и создан заново — ни пересборки, ни сброса, HTTPS 204.
+# v3.31.0-fork7 (форк Mi-H1997, 31.12) — через VPN «вечная загрузка» (Nothing A065, ноутбук по USB; и Incy, и свой VPN):
+#   TLS-рукопожатие проходит, ответ на запрос не приходит. Единственное правило, которое есть только при VPN и у обоих, —
+#   FORWARD «ctstate INVALID -j DROP» первым. Теперь оно в цепочке VPN_TETHER_INV и только мимо туннеля (там и была
+#   утечка, от которой оно защищало); в tun и из него INVALID идут дальше по правилам.
+#   Журнал: tether_health (раз в ~30 с) — WARNING, если раздача шлёт в туннель без ответов, kill-switch или INVALID
+#   выбрасывают её пакеты; «Отправить логи» — устройства и MTU, таблицы ip rule 3000, счётчики цепочек, conntrack раздачи.
 # ============================================================================
 # ============================================================================
 
@@ -1765,6 +1771,7 @@ CHAIN_MSS="VPN_BASE_MSS"
 CHAIN_DNS="VPN_TETHER_DNS"
 CHAIN_DNS6="VPN_TETHER_DNS6"
 CHAIN_GUARD="VPN_TETHER_GUARD"
+CHAIN_INV="VPN_TETHER_INV"   # filter FORWARD первым: INVALID мимо туннеля — DROP (setup_vpn_rules)
 CHAIN_BLOCK="VPN_TETHER_BLOCK"   # mangle PREROUTING: устройства раздачи, заблокированные в WebUI
 BLOCK_FILE="/data/adb/vpn_tether_blocked"   # "MAC|имя" — переживает перезагрузку
 BLOCK_STAMP="-"        # stat файла при последнем применении («-» — ещё не применяли)
@@ -2214,7 +2221,7 @@ trap 'cleanup_on_exit' TERM INT
 # Прошлый лог не затираем: после ребута он — единственный след того, что
 # случилось (20.10 так потеряли "iif netd|wlan2")
 [ -s "$LOG_FILE" ] && mv -f "$LOG_FILE" "$LOG_FILE.prev" 2>/dev/null
-echo "=== VPN Tether v3.31.0-fork6 Started $(date) ===" > "$LOG_FILE"
+echo "=== VPN Tether v3.31.0-fork7 Started $(date) ===" > "$LOG_FILE"
 
 log "Daemon started with PID $$"
 # googlevideo.com напрямую — только через обход: до запуска nfqws DROP (YT_HOLD_MAX, снимает yt_hold_check)

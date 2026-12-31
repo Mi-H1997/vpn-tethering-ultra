@@ -412,6 +412,32 @@ case "$1" in
             echo; echo "=== vtfox к своему серверу (последние 40 строк)"; tail -n 40 /data/local/tmp/vpn_tether_warp_fx.log 2>/dev/null
             echo; echo "=== hev-socks5-tproxy (последние 20 строк)"; tail -n 20 /data/local/tmp/vpn_tether_ophev.log 2>/dev/null
             echo; echo "=== ip rule"; ip rule 2>/dev/null
+            # fork7: где теряется трафик раздачи — устройства и MTU, маршруты туннеля, счётчики правил, соединения раздачи
+            echo; echo "=== раздача: устройства (MTU, адреса)"
+            ip -o link 2>/dev/null | awk -F': ' '$2 ~ /^(tun|wg|awg|vpn|rndis|ncm|usb|wlan|swlan|ap|softap|eth|rmnet_data|ccmni|bt-pan|warp)/ { split($2, a, "@"); m = $3; sub(/.*mtu /, "", m); sub(/ .*/, "", m); st = ($3 ~ /UP/) ? "UP" : "down"; print a[1], "mtu", m, st }'
+            ip -o -4 addr 2>/dev/null | awk '{ print $2, $4 }' | grep -vE '^(lo|dummy)'
+            echo; echo "=== раздача: таблицы из ip rule 3000"
+            for t in $(ip rule 2>/dev/null | awk '/^3000:/ { print $NF }' | sort -u); do echo "table $t:"; ip route show table "$t" 2>/dev/null | head -n 8; done
+            echo; echo "=== раздача: счётчики (пакеты байты)"
+            for c in FORWARD VPN_TETHER_INV VPN_TETHER_GUARD VPN_TETHER_FWD VPN_BASE_MSS VPN_RELAY_Q; do
+                iptables -w 2 -L "$c" -nvx 2>/dev/null | sed "s/^/filter $c: /" | grep -v -e 'Chain ' -e ' pkts '
+            done
+            for c in VPN_TETHER_POST VPN_TETHER_DNS VPN_RELAY_NAT; do
+                iptables -w 2 -t nat -L "$c" -nvx 2>/dev/null | sed "s/^/nat $c: /" | grep -v -e 'Chain ' -e ' pkts '
+            done
+            for c in VPN_TETHER_HEALTH VPN_RELAY_CNT VPN_TETHER_DNSCNT VPN_TETHER_MARK; do
+                iptables -w 2 -t mangle -L "$c" -nvx 2>/dev/null | sed "s/^/mangle $c: /" | grep -v -e 'Chain ' -e ' pkts '
+            done
+            echo "nf_conntrack_tcp_be_liberal=$(cat /proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal 2>/dev/null) ip_forward=$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null) conntrack=$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null)/$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null)"
+            echo; echo "=== раздача: соединения в conntrack (первые 40)"
+            CT=""; for c in "$MODDIR/bin/conntrack-arm64" "$MODDIR/bin/conntrack-arm"; do [ -x "$c" ] && "$c" -C >/dev/null 2>&1 && { CT="$c"; break; }; done
+            for n in $(ip -o -4 addr 2>/dev/null | awk '$2 ~ /^(rndis|ncm|usb|wlan|swlan|ap|softap|eth|bt-pan)/ { print $4 }'); do
+                case "$n" in 10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|192.168.*) ;; *) continue ;; esac
+                [ -n "$CT" ] && "$CT" -L --orig-src "$n" 2>/dev/null | head -n 40
+            done
+            echo; echo "=== ретранслятор раздачи (последние 30 строк)"; tail -n 30 /data/local/tmp/vpn_tether_relay.log 2>/dev/null
+            echo; echo "=== Telegram через фронтенд (последние 20 строк)"; tail -n 20 /data/local/tmp/vpn_tether_tgws.log 2>/dev/null
+            echo; echo "=== скрытие раздачи: nfqws2 TTL (последние 20 строк)"; tail -n 20 /data/local/tmp/vpn_tether_ttlfix.log 2>/dev/null
             echo; echo "=== цепочки модуля (filter / nat / mangle)"
             for t in filter nat mangle; do iptables -w 2 -t $t -S 2>/dev/null | grep -E 'VPN_|ZAPRET' | sed "s/^/$t: /"; done
         } > "$R" 2>&1

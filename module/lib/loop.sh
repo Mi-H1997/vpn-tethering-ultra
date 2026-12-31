@@ -476,6 +476,7 @@ cleanup_on_exit() {
     opera_down quiet
     tgws_down quiet
     relay_down quiet
+    tether_health_off
     ru_off
     adg_apps_sync off
     # в конце: zapret_down -> phone_status_refresh -> update_status писал
@@ -565,6 +566,7 @@ monitor_loop() {
         [ $((_loop_count % 15)) -eq 0 ] && quic_block_apply
         [ $((_loop_count % 15)) -eq 7 ] && meta_eu_watchdog
         [ $((_loop_count % 15)) -eq 3 ] && stealth_reconcile
+        [ $((_loop_count % 15)) -eq 13 ] && tether_health
         # чужая NFQUEUE (nfqttl и подобные): модули стартуют параллельно — раз в ~5 мин
         [ $((_loop_count % 150)) -eq 5 ] && nfq_rivals_check
         # Tethering перевешивает BPF-фильтры при смене аплинка: раздача и WAN —
