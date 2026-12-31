@@ -1,4 +1,4 @@
-# Приложение «VPN Tether» — WebUI модуля без менеджера KernelSU (app/, GPL-3.0).
+# Приложение «VPN Tether» (app/, GPL-3.0).
 # Подпись: секреты VT_KEYSTORE_B64 (keystore в base64), VT_KEYSTORE_PASS, VT_KEY_ALIAS
 # (+ VT_KEY_PASS, если пароль ключа другой).
 # Без них APK подписан отладочным ключом раннера — ставится, но поверх такого
@@ -11,8 +11,8 @@ on:
     paths: ['app/**', '.github/workflows/build-app.yml']
 
 env:
-  GRADLE_VER: '8.7'
-  GRADLE_SHA256: 544c35d6bd849ae8a5ed0bcea39ba677dc40f49df7d1835561582da2009b961d
+  GRADLE_VER: '9.9.1'
+  GRADLE_SHA256: d8a18a7a841dd5df825d35a685fad6f2d7f12ac0c280e57b67c27b4a520ba228
 
 jobs:
   build:
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
 
       # Gradle — сами, с кэшем: дистрибутив лежит только в релизах GitHub
       # (gradle/gradle-distributions), а они 08.11 часами отдавали 504.
@@ -44,6 +44,9 @@ jobs:
             unzip -q "$z" -d "$d" && rm -f "$z"
           fi
           echo "$d/gradle-$GRADLE_VER/bin" >> "$GITHUB_PATH"
+
+      - name: Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" > /dev/null
 
       - name: Ключ подписи
         env:
