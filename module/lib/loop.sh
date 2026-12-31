@@ -194,6 +194,7 @@ handle_change() {
     apply_state "$tun_idx" $tether_ifaces || log "ERROR: apply_state failed"
 
     dns_watchdog
+    dns_vpn_guard
 
     FORCE_UPDATE=0
 

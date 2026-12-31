@@ -6,11 +6,11 @@
 # (Go — SIGSEGV, nfqws2 — seccomp), динамические (curl, nfqws) работают — их не подменяем.
 set -e
 export MSYS_NO_PATHCONV=1
-X=${1:?папка с x86_64-бинарниками}
+X=${1:?папка с x86_64-бинарниками}; X=$(cygpath -m "$X" 2>/dev/null || echo "$X")
 A="${ADB:-/f/android-sdk/platform-tools/adb.exe} -s ${SERIAL:-emulator-5556}"
-D=$(cd "$(dirname "$0")" && pwd)
+D=$(cd "$(dirname "$0")" && pwd -W 2>/dev/null || pwd)
 M=/data/adb/modules/vpn-to-hotspot-usb
-T=$(mktemp -d)
+T=$(cygpath -m "$(mktemp -d)" 2>/dev/null || mktemp -d)
 (cd "$D/../../module" && tar --force-local -cf "$T/mod.tar" .)
 $A root >/dev/null; sleep 2
 $A push "$T/mod.tar" /data/local/tmp/mod.tar >/dev/null

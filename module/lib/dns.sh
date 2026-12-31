@@ -5,6 +5,7 @@
 # Настройки (USER CONFIG) и общие переменные — в service.sh.
 
 cleanup_dns_redirect() {
+    [ -n "$DNS_VPN_CNT_SIG" ] && dns_vpn_cnt_off
     $iptables -t nat -D PREROUTING -j "$CHAIN_DNS" 2>/dev/null
     $iptables -t nat -F "$CHAIN_DNS" 2>/dev/null
     $iptables -t nat -X "$CHAIN_DNS" 2>/dev/null
@@ -678,9 +679,12 @@ apply_dns_mode() {
     dns4="${servers%%"|"*}"
 
     if [ "$mode" = "direct" ]; then
+        DNS_VPN_DEAD=""     # VPN выключен: в следующий раз снова пробуем его DNS
         [ "$DNS_DIRECT" = "doh" ] && { want="doh"; ups="${DNS_ALT_UPS:-$DNS_UPSTREAMS}"; }
     else
         case "$DNS_VPN" in
+            # DNS VPN не отвечает раздаче (dns_vpn_guard) — DoH через туннель, пока у VPN тот же DNS
+            dnat)  [ -n "$DNS_VPN_DEAD" ] && [ "$DNS_VPN_DEAD" = "$dns4" ] && { want="doh"; ups="$DNS_VPN_UPSTREAMS"; } ;;
             cache) want="cache"; ups="$dns4:53" ;;
             doh)   want="doh";   ups="$DNS_VPN_UPSTREAMS" ;;
             # гео-DoH как без VPN, через туннель: клиенты получают те же
@@ -818,6 +822,69 @@ dns_watchdog() {
     DNS_FAIL_WANT="${DNS_STATE#dnsproxy }"
     DNS_FAIL_RETRY=0
     DNS_STATE="DNAT (dnsproxy упал)"
+}
+
+# DNS_VPN=dnat: запросы раздачи уходят DNAT-ом в DNS, который объявил VPN-клиент. Часть клиентов (31.12, Incy на
+# Nothing Phone 2: Windows за точкой — nslookup на адрес точки молчит, у телефона всё работает) на пересланные
+# запросы не отвечает — телефон спрашивает тот же DNS сам или через Private DNS по TCP, а раздача остаётся без
+# DNS совсем, и модуль этого не видел: в режиме dnat DNS VPN не проверялся. Своя проверка от root не годится (у
+# root другой путь, она бы прошла), conntrack тоже (Windows шлёт DNS с постоянных портов — поток с одним старым
+# ответом так и висит ASSURED). Считаем пакеты самой раздачи в mangle FORWARD: запросы в туннель и ответы из него.
+# С последнего ответа ≥4 запроса и ≥8 с, а ответов нет — раздачу на DoH через туннель (DNS_VPN_UPSTREAMS, как
+# DNS_VPN=doh). Обратно — когда у VPN сменится DNS или VPN выключат (apply_dns_mode)
+CHAIN_DNS_CNT="VPN_TETHER_DNSCNT"
+DNS_VPN_DEAD=""
+DNS_VPN_CNT_SIG=""
+DNS_VPN_CNT_REQ=0
+DNS_VPN_CNT_REP=0
+DNS_VPN_CNT_TS=0
+dns_vpn_cnt_off() {
+    local _n=0
+    while [ $_n -lt 8 ] && $iptables -t mangle -D FORWARD -j "$CHAIN_DNS_CNT" 2>/dev/null; do _n=$((_n + 1)); done
+    $iptables -t mangle -F "$CHAIN_DNS_CNT" 2>/dev/null
+    $iptables -t mangle -X "$CHAIN_DNS_CNT" 2>/dev/null
+    DNS_VPN_CNT_SIG=""
+    return 0
+}
+dns_vpn_guard() {
+    local dns4 sig cnt req rep now
+    [ "$DNS_STATE_MODE" = vpn ] && [ "$DNS_VPN" = dnat ] && [ -n "$DNSPROXY_BIN" ] && \
+        case "$DNS_STATE" in "DNAT "[0-9]*) true ;; *) false ;; esac || {
+        [ -n "$DNS_VPN_CNT_SIG" ] && dns_vpn_cnt_off
+        return 0
+    }
+    dns4=${DNS_STATE#DNAT }
+    now=$(date +%s)
+    sig="$dns4|$TUN_NAME|$DNS_STATE_IFACES"
+    # счётчики: только UDP к DNS VPN и обратно (FORWARD — значит, раздача: свои запросы телефона сюда не попадают)
+    if [ "$sig" != "$DNS_VPN_CNT_SIG" ] || ! $iptables -t mangle -C FORWARD -j "$CHAIN_DNS_CNT" 2>/dev/null; then
+        dns_vpn_cnt_off
+        $iptables -t mangle -N "$CHAIN_DNS_CNT" 2>/dev/null
+        $iptables -t mangle -A "$CHAIN_DNS_CNT" -o "$TUN_NAME" -d "$dns4" -p udp --dport 53 -j RETURN 2>/dev/null
+        $iptables -t mangle -A "$CHAIN_DNS_CNT" -i "$TUN_NAME" -s "$dns4" -p udp --sport 53 -j RETURN 2>/dev/null
+        $iptables -t mangle -I FORWARD 1 -j "$CHAIN_DNS_CNT" 2>/dev/null || return 0
+        DNS_VPN_CNT_SIG="$sig"
+        DNS_VPN_CNT_REQ=0; DNS_VPN_CNT_REP=0; DNS_VPN_CNT_TS=$now
+        return 0
+    fi
+    cnt=$($iptables -t mangle -L "$CHAIN_DNS_CNT" -nvx 2>/dev/null | awk '$3=="RETURN"{printf "%s ", $1}')
+    set -- $cnt
+    req=${1:-0}; rep=${2:-0}
+    if [ "$rep" != "$DNS_VPN_CNT_REP" ]; then
+        # ответ был — DNS VPN жив, отсчёт заново с этой точки
+        DNS_VPN_CNT_REQ=$req; DNS_VPN_CNT_REP=$rep; DNS_VPN_CNT_TS=$now
+        return 0
+    fi
+    [ $((req - DNS_VPN_CNT_REQ)) -ge 4 ] && [ $((now - DNS_VPN_CNT_TS)) -ge 8 ] || return 0
+    if ! root_routed_via_tun; then
+        log "WARNING: DNS VPN $dns4 не отвечает раздаче ($((req - DNS_VPN_CNT_REQ)) запросов без ответа), а трафик root идёт мимо $TUN_NAME — DoH через туннель не включить"
+        DNS_VPN_CNT_REQ=$req; DNS_VPN_CNT_TS=$now
+        return 0
+    fi
+    log "WARNING: DNS VPN $dns4 не отвечает раздаче ($((req - DNS_VPN_CNT_REQ)) запросов за $((now - DNS_VPN_CNT_TS)) с, ответов нет) — раздача на DoH через туннель ($DNS_VPN_UPSTREAMS)"
+    DNS_VPN_DEAD="$dns4"
+    dns_vpn_cnt_off
+    apply_dns_mode vpn "$(get_vpn_dns)" $DNS_STATE_IFACES
 }
 
 # Раздаче dnsproxy больше не нужен. Если им пользуется телефон — не гасим,

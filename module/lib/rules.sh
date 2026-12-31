@@ -638,12 +638,19 @@ $ip link set dev "$TUN_NAME" mtu "$tun_mtu" 2>/dev/null && \
     $iptables -t nat -A "$CHAIN_POST" -s 172.16.0.0/12  -o "$TUN_NAME" -j MASQUERADE
     $iptables -t nat -A "$CHAIN_POST" -s 192.168.0.0/16 -o "$TUN_NAME" -j MASQUERADE
 
-    local rules_ok=1
+    local rules_ok=1 _net
     for iface in $tether_ifaces; do
         ip_rule_add iif "$iface" lookup "$tun_table_index" pref 3000 || {
             rules_ok=0
             log "ERROR: не удалось добавить ip rule для $iface -> $tun_table_index"
         }
+        # Ответы самого телефона клиентам (dnsproxy в DNS_VPN=doh/cache/geo и в откате dns_vpn_guard) — не в туннель.
+        # Правило VPN «uidrange 0-99999 lookup tun0» (pref 13000) стоит раньше local_network, где маршрут точки, и у
+        # VPN без исключения локальных сетей ответ dnsproxy клиенту уходил в tun0 (31.12, стенд: sing-box, Android 16 —
+        # DNS у раздачи молчал). Подсеть точки — из main (connected-маршрут ядра есть всегда); тот же pref 3000 —
+        # снимается вместе с остальными
+        _net=$($ip -4 route show table main dev "$iface" proto kernel scope link 2>/dev/null | awk '{print $1; exit}')
+        case "$_net" in */*) ip_rule_add to "$_net" lookup main pref 3000 || log "WARNING: ip rule to $_net (ответы клиентам $iface мимо VPN) не встало" ;; esac
     done
 
     if [ "$rules_ok" -eq 0 ]; then

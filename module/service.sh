@@ -774,6 +774,13 @@
 #   на свою сеть; нужен вход Mozilla. MASQUE — и на armv7 (своя сборка usque)
 # - Запасные имена WARP 2gis.ru и www.libreview.io (I1 у AmneziaWG, подделка и HTTP/2 у MASQUE)
 # - Гео-DoH: раскладка сервисов собирается и на системном awk Android (dns/geolist.sh: имя было и массивом, и числом)
+# v3.31.0-dns1 (форк Mi-H1997, 31.12) — DNS раздачи при VPN:
+#   DNS_VPN=dnat: DNS VPN-клиента не отвечает на пересланные запросы раздачи (Incy: у телефона всё работает,
+#   nslookup на Windows за точкой молчит) — dns_vpn_guard считает в mangle FORWARD запросы в туннель и ответы
+#   (цепочка VPN_TETHER_DNSCNT); ≥4 запроса и ≥8 с без ответа — раздача на DoH через туннель (DNS_VPN_UPSTREAMS),
+#   пока у VPN тот же DNS. Стенд: ответы DNS VPN раздаче срезаны — через ~12 с DNS у клиента 0,1–0,2 с.
+#   Ответы телефона клиентам (dnsproxy при VPN) уходили в tun0: правило VPN «uidrange lookup tun0» раньше
+#   local_network. Теперь «to <подсеть точки> lookup main» pref 3000 рядом с «iif <точка> lookup tun».
 # ============================================================================
 # ============================================================================
 
@@ -2129,7 +2136,7 @@ trap 'cleanup_on_exit' TERM INT
 # Прошлый лог не затираем: после ребута он — единственный след того, что
 # случилось (20.10 так потеряли "iif netd|wlan2")
 [ -s "$LOG_FILE" ] && mv -f "$LOG_FILE" "$LOG_FILE.prev" 2>/dev/null
-echo "=== VPN Tether v3.31.0 Started $(date) ===" > "$LOG_FILE"
+echo "=== VPN Tether v3.31.0-dns1 Started $(date) ===" > "$LOG_FILE"
 
 log "Daemon started with PID $$"
 # googlevideo.com напрямую — только через обход: до запуска nfqws DROP (YT_HOLD_MAX, снимает yt_hold_check)
