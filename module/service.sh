@@ -786,6 +786,13 @@
 #   приложения (без секрета), несёт поток в WebSocket kwsN.web.telegram.org/apiws, как tg-ws-proxy (Flowseal).
 #   На каждой сети — проверка req_pq_multi ко всем ДЦ; в REDIRECT только ответившие. Ошибка фронтенда (FRONTERR в
 #   журнале vttgws) — новая проверка, не прошла — правила сняты (стенд: 18 с), Telegram как раньше. Только без VPN.
+# v3.31.0-fork3 (форк Mi-H1997, 31.12) — раздача через строгий VPN-клиент (TETHER_RELAY, lib/relay.sh):
+#   Connect (koteika3528) сбрасывает соединения без приложения-владельца («отброшено чужое соединение») — у раздачи
+#   DNS есть, TCP нет. Счётчики TCP с данными туда/обратно в mangle FORWARD; ≥4 без ответа за ≥8 с — TCP раздачи
+#   REDIRECT на vttgws relay: соединение открывает root с меткой сети VPN (SO_MARK; SO_BINDTODEVICE Connect тоже
+#   режет), QUIC раздачи — отказ. uid VPN-клиента запоминается (/data/adb/vpn_tether_relay_uids) — в следующий раз сразу.
+#   Стенд: HTTPS у клиента 204, 10 МБ 1,34 МБ/с (телефон 1,61). TG_WS: судим и по настоящим сеансам (SESS OK/BAD
+#   от vttgws): 3 заморозки подряд — на этой сети выкл. на 30 мин (стенд: обрыв ответов после рукопожатия).
 # ============================================================================
 # ============================================================================
 
@@ -1272,6 +1279,9 @@ OPERA_TELEGRAM=0        # сети и клиенты Telegram через Firefox
 # Telegram как раньше (WARP, Firefox VPN, напрямую). Только без VPN, только TCP (звонков нет)
 TG_WS=1
 TG_WS_FRONT="149.154.167.220"
+# Раздача через VPN-клиент, который режет соединения не приложений телефона (lib/relay.sh): auto — включить
+# ретранслятор, когда TCP раздачи в туннель остаётся без ответа (Connect, Incy); 1 — всегда при VPN; 0 — никогда
+TETHER_RELAY="auto"
 OPERA_GOOGLE=0          # сети Google через Firefox VPN
 OPERA_APPS=""           # приложения телефона целиком (только TCP)
 OPERA_PHONE=1           # группы и сайты — для телефона
@@ -1428,6 +1438,7 @@ _conf_set() {   # _conf_set KEY VALUE  (KEY уже из белого списк�
             [ ${#val} -le 40 ] || ok=0 ;;
         DNS_META_ECS)    _ip4_valid "$val" || ok=0 ;;
         TG_WS_FRONT)     _ip4_valid "$val" || ok=0 ;;
+        TETHER_RELAY)    case "$val" in auto|0|1) ;; *) ok=0 ;; esac ;;
         DNS_DIRECT) case "$val" in doh|plain) ;; *) ok=0 ;; esac ;;
         DNS_VPN)    case "$val" in dnat|cache|doh|geo) ;; *) ok=0 ;; esac ;;
         DNS_GEO_MODE) case "$val" in split|off|all) ;; *) ok=0 ;; esac ;;
@@ -1495,7 +1506,7 @@ load_user_conf() {
 }
 
 # Ключи, которые можно задать в vpn_tether.conf (и из WebUI)
-CONF_KEYS="VT_PAUSE DNSPROXY_ENABLE DNS_DIRECT DNS_VPN DNS_PHONE DNS_UPSTREAMS DNS_FALLBACKS DNS_GEO_UPSTREAMS DNS_GEO_DOMAINS DNS_GEO_STRICT DNS_GEO_MODE DNS_GEO_AUTO DNS_VPN_UPSTREAMS DNS_BOOTSTRAP DNS_HEALTH_INTERVAL DNS_HEALTH_RECOVER KILL_SWITCH KILL_SWITCH_STRICT NET_PROFILE_ADAPTIVE STATUS_IN_DESCRIPTION QUIC_BLOCK_APPS QUIC_BLOCK_YT QUIC_YT_FAKE ZAPRET_ENABLE ZAPRET2_STRATEGY ZAPRET2_ARGS ZAPRET2_FAKE_SNI ZAPRET_MODE ZAPRET_PHONE ZAPRET_QUIC_BLOCK ZAPRET_QUIC_FAKE ZAPRET_EXCL_APPS ZAPRET_PER_NET DNS_META_EU DNS_META_ECS DNS_META_UPSTREAMS DNS_RU DNS_VIA_ZAPRET YT_GGC_BLOCK YT_DEAD_FAILFAST YT_WSSIZE_RAMP YT_RAMP_REQ YT_RAMP_HOURS YT_RACE YT_QRACE YT_RACE_TETHER META_SWAP YT_RETRY_MAX ZAPRET_WATCHDOG ZAPRET_AUTOPICK ZAPRET_WATCHDOG_MIN TETHER_STEALTH TETHER_TTL_STRICT TETHER_TTL_FIX ZAPRET_ALT ZAPRET_ALT_MIN ZAPRET_AUTO_FAIL WARP_ENABLE WARP_CONF WARP_I1 WARP_ENGINE WARP_COUNTRY WARP_MASQUE_SNI WARP_MASQUE_PORT WARP_MASQUE_H2 WARP_CHAIN WARP_CHAIN_SKIP WARP_VIA_FX WARP_CHAIN_SKIP_TG WARP_STRICT WARP_STICK WARP_GOOGLE WARP_TELEGRAM WARP_APPS WARP_DOMAINS WARP_PHONE WARP_TETHER WARP_SPEED_HIST WARP_ALL_PHONE WARP_ALL_TETHER WARP_ALL_RU WARP_UP_MBIT WARP_UP_CHAIN_MBIT WARP_TCPDEAD WARP_WL WARP_ALL_EXCL OPERA_ALL_PHONE OPERA_ALL_TETHER OPERA_ALL_RU OPERA_ENABLE OPERA_FX_COUNTRY OPERA_FX_QUIC OPERA_DOMAINS OPERA_TELEGRAM OPERA_GOOGLE OPERA_APPS OPERA_PHONE OPERA_TETHER TG_WS TG_WS_FRONT"
+CONF_KEYS="VT_PAUSE DNSPROXY_ENABLE DNS_DIRECT DNS_VPN DNS_PHONE DNS_UPSTREAMS DNS_FALLBACKS DNS_GEO_UPSTREAMS DNS_GEO_DOMAINS DNS_GEO_STRICT DNS_GEO_MODE DNS_GEO_AUTO DNS_VPN_UPSTREAMS DNS_BOOTSTRAP DNS_HEALTH_INTERVAL DNS_HEALTH_RECOVER KILL_SWITCH KILL_SWITCH_STRICT NET_PROFILE_ADAPTIVE STATUS_IN_DESCRIPTION QUIC_BLOCK_APPS QUIC_BLOCK_YT QUIC_YT_FAKE ZAPRET_ENABLE ZAPRET2_STRATEGY ZAPRET2_ARGS ZAPRET2_FAKE_SNI ZAPRET_MODE ZAPRET_PHONE ZAPRET_QUIC_BLOCK ZAPRET_QUIC_FAKE ZAPRET_EXCL_APPS ZAPRET_PER_NET DNS_META_EU DNS_META_ECS DNS_META_UPSTREAMS DNS_RU DNS_VIA_ZAPRET YT_GGC_BLOCK YT_DEAD_FAILFAST YT_WSSIZE_RAMP YT_RAMP_REQ YT_RAMP_HOURS YT_RACE YT_QRACE YT_RACE_TETHER META_SWAP YT_RETRY_MAX ZAPRET_WATCHDOG ZAPRET_AUTOPICK ZAPRET_WATCHDOG_MIN TETHER_STEALTH TETHER_TTL_STRICT TETHER_TTL_FIX ZAPRET_ALT ZAPRET_ALT_MIN ZAPRET_AUTO_FAIL WARP_ENABLE WARP_CONF WARP_I1 WARP_ENGINE WARP_COUNTRY WARP_MASQUE_SNI WARP_MASQUE_PORT WARP_MASQUE_H2 WARP_CHAIN WARP_CHAIN_SKIP WARP_VIA_FX WARP_CHAIN_SKIP_TG WARP_STRICT WARP_STICK WARP_GOOGLE WARP_TELEGRAM WARP_APPS WARP_DOMAINS WARP_PHONE WARP_TETHER WARP_SPEED_HIST WARP_ALL_PHONE WARP_ALL_TETHER WARP_ALL_RU WARP_UP_MBIT WARP_UP_CHAIN_MBIT WARP_TCPDEAD WARP_WL WARP_ALL_EXCL OPERA_ALL_PHONE OPERA_ALL_TETHER OPERA_ALL_RU OPERA_ENABLE OPERA_FX_COUNTRY OPERA_FX_QUIC OPERA_DOMAINS OPERA_TELEGRAM OPERA_GOOGLE OPERA_APPS OPERA_PHONE OPERA_TETHER TG_WS TG_WS_FRONT TETHER_RELAY"
 # Убранные ключи: в старом конфиге — молча мимо, без «неизвестный ключ» (15.11)
 CONF_RETIRED="YT_DEAD_WARP YT_SLOW_RETRY OPERA_ENGINE OPERA_COUNTRY OPERA_API_PROXY ZAPRET_ENGINE ZAPRET_STRATEGY ZAPRET_ARGS"
 # Значения по умолчанию — снимок до чтения файла: при перечитывании (WebUI)
@@ -2139,6 +2150,8 @@ LOG_REPEAT_THRESHOLD=5
 . "$MODULE_DIR/lib/opera.sh"
 # shellcheck source=lib/tgws.sh
 . "$MODULE_DIR/lib/tgws.sh"
+# shellcheck source=lib/relay.sh
+. "$MODULE_DIR/lib/relay.sh"
 # shellcheck source=lib/meta.sh
 . "$MODULE_DIR/lib/meta.sh"
 . "$MODULE_DIR/lib/loop.sh"
@@ -2153,7 +2166,7 @@ trap 'cleanup_on_exit' TERM INT
 # Прошлый лог не затираем: после ребута он — единственный след того, что
 # случилось (20.10 так потеряли "iif netd|wlan2")
 [ -s "$LOG_FILE" ] && mv -f "$LOG_FILE" "$LOG_FILE.prev" 2>/dev/null
-echo "=== VPN Tether v3.31.0-fork2 Started $(date) ===" > "$LOG_FILE"
+echo "=== VPN Tether v3.31.0-fork3 Started $(date) ===" > "$LOG_FILE"
 
 log "Daemon started with PID $$"
 # googlevideo.com напрямую — только через обход: до запуска nfqws DROP (YT_HOLD_MAX, снимает yt_hold_check)
@@ -2248,6 +2261,7 @@ zapret_kill_all
 warp_fx_down
 opera_down quiet           # vtfox, hev и правила от убитого демона
 tgws_down quiet            # vttgws и REDIRECT Telegram от убитого демона
+relay_down quiet           # ретранслятор раздачи от убитого демона
 ru_warp || ru_opera || ru_off force   # сети России от убитого демона; нужны — уже перезагружены или загрузит opera_rules_on
 quic_block_apply
 sleep 2

@@ -12,6 +12,7 @@
 //	vttgws run   -listen 0.0.0.0:18090 [-front 149.154.167.220] [-v]
 //	vttgws probe [-front 149.154.167.220] [-dc 2,4]   — req_pq_multi через фронтенд, 0 = ответил каждый ДЦ
 //	vttgws mtp   -to 149.154.167.51:443               — то же напрямую к адресу (проверка стенда через REDIRECT)
+//	vttgws relay -listen 0.0.0.0:18091 -dev tun0      — раздача через VPN, который режет чужие соединения (relay.go)
 //
 // TLS без проверки сертификата: содержимое и так шифрует MTProto, а сервер приложение проверяет само (RSA, DH);
 // проверка мешала бы только там, где HTTPS-фильтр (AdGuard) подменяет сертификат.
@@ -52,6 +53,13 @@ const (
 	protoPadded
 )
 
+// сеанс с ответами от 64 КБ — фронтенд точно возит; меньше 24 КБ при оставшихся без ответа запросах — заморозка
+// (у ТСПУ порог около 16 КБ на соединение к зарубежным адресам)
+const (
+	sessGood   = 64 << 10
+	sessFreeze = 24 << 10
+)
+
 var (
 	front   = "149.154.167.220"
 	verbose bool
@@ -61,7 +69,7 @@ var (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp [flags]")
+		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp|relay [flags]")
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
@@ -69,6 +77,8 @@ func main() {
 	fs.StringVar(&front, "front", front, "адрес веб-фронтенда Telegram")
 	dcs := fs.String("dc", "2,4", "probe: какие ДЦ проверить")
 	to := fs.String("to", "", "mtp: адрес:порт")
+	dev := fs.String("dev", "", "relay: интерфейс VPN (без -mark — SO_BINDTODEVICE)")
+	mark := fs.String("mark", "", "relay: метка сети VPN (SO_MARK), как у netd")
 	timeout := fs.Duration("timeout", 8*time.Second, "probe/mtp: тайм-аут")
 	fs.BoolVar(&verbose, "v", false, "каждое соединение в журнал")
 	_ = fs.Parse(os.Args[2:])
@@ -77,6 +87,9 @@ func main() {
 	switch os.Args[1] {
 	case "run":
 		run(*listen)
+	case "relay":
+		m, _ := strconv.ParseInt(*mark, 0, 64)
+		relayRun(*listen, *dev, int(m))
 	case "probe":
 		// все ДЦ разом: закрытый фронтенд — один тайм-аут, а не по одному на ДЦ
 		list := strings.Split(*dcs, ",")
@@ -116,7 +129,7 @@ func main() {
 		}
 		fmt.Printf("%s OK %d ms\n", *to, time.Since(t0).Milliseconds())
 	default:
-		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp [flags]")
+		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp|relay [flags]")
 		os.Exit(2)
 	}
 }
@@ -374,6 +387,20 @@ func handle(c *net.TCPConn) {
 	var once sync.Once
 	done := make(chan struct{})
 	stop := func() { once.Do(func() { close(done); c.Close(); ws.Close() }) }
+	// итог сеанса по настоящему трафику — для модуля (SESS в журнале): проба req_pq мала, а ТСПУ режет и позже
+	t0 := time.Now()
+	var up, down, lastUp, lastDown atomic.Int64
+	defer func() {
+		d, u := down.Load(), up.Load()
+		res := "-"
+		switch {
+		case d >= sessGood:
+			res = "OK"
+		case d < sessFreeze && lastUp.Load() > lastDown.Load() && time.Since(t0) >= 10*time.Second:
+			res = "BAD" // запросы шли, ответы встали: похоже на заморозку
+		}
+		log.Printf("SESS %s DC%d%s down=%d up=%d dur=%ds", res, dc, map[bool]string{true: "m"}[media], d, u, int(time.Since(t0).Seconds()))
+	}()
 
 	// приложение -> сервер
 	go func() {
@@ -385,6 +412,8 @@ func handle(c *net.TCPConn) {
 				plain = make([]byte, len(enc))
 				cs.dec.XORKeyStream(plain, enc)
 			}
+			up.Add(int64(len(enc)))
+			lastUp.Store(time.Now().UnixMilli())
 			for _, p := range sp.push(plain) {
 				out := make([]byte, len(p))
 				tgEnc.XORKeyStream(out, p)
@@ -416,6 +445,8 @@ func handle(c *net.TCPConn) {
 			if err != nil {
 				return
 			}
+			down.Add(int64(len(m)))
+			lastDown.Store(time.Now().UnixMilli())
 			tgDec.XORKeyStream(m, m)
 			if cs.enc != nil {
 				cs.enc.XORKeyStream(m, m)

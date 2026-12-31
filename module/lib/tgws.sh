@@ -12,6 +12,8 @@
 #  - vttgws — root с группой TGWS_GID: мимо своего же REDIRECT; WARP root не трогает (uid 0-9999 — мимо).
 #  - Ошибки фронтенда в журнале vttgws (фронтенд закрыли посреди сеанса) — сразу новая проверка; не прошла —
 #    правила снимаются, Telegram возвращается на прежний путь.
+#  - Судим и по настоящим сеансам приложения (vttgws пишет итог каждого: SESS OK/BAD): проба мала и проходит там,
+#    где ТСПУ режет соединение позже (~16 КБ). Заморозки подряд — на этой сети выключаем на 30 мин.
 TGWS_PORT=18090
 TGWS_LOG="/data/local/tmp/vpn_tether_tgws.log"
 TGWS_PROBE_OUT="/data/local/tmp/vpn_tether_tgws.probe"
@@ -26,6 +28,8 @@ TGWS_PROBE_TS=0
 TGWS_PROBE_PID=""
 TGWS_SU_G=""
 TGWS_LOG_SEEN=0
+TGWS_BAD_N=0            # замерзших сеансов подряд (SESS BAD), хороший сеанс обнуляет
+TGWS_HOLD_UNTIL=0       # после заморозок настоящих сеансов — не пробовать до этого времени (та же сеть)
 TGWS_FAIL_NET=""        # сеть, где неудача уже в журнале (повторы раз в 10 мин — молча)
 
 # Сети ДЦ (IPv4) — по dc_options клиентов и cidr.txt Telegram. 149.154.167.0/24 — общая у ДЦ 2 и 4 (.91/.92 — ДЦ 4):
@@ -149,7 +153,7 @@ tgws_probe_start() {
 
 # из цикла: проверка на новой сети, раз в 30 мин (работает) или 10 мин (нет), и после ошибок фронтенда
 tgws_reconcile() {
-    local now dcs sz
+    local now dcs sz ok bad
     if ! tgws_wanted; then
         [ "$TGWS_STATE" = off ] && return 0
         # VPN поднят / сети нет: правила снимаем, проверку заново на следующей сети
@@ -190,21 +194,41 @@ tgws_reconcile() {
             tgws_probe_start
             return 0 ;;
         fail)
-            if [ "$LAST_WAN_IFACE|$NET_KEY" != "$TGWS_NET" ] || [ $((now - TGWS_PROBE_TS)) -ge 600 ]; then tgws_probe_start; fi
+            if [ "$LAST_WAN_IFACE|$NET_KEY" != "$TGWS_NET" ] || { [ $((now - TGWS_PROBE_TS)) -ge 600 ] && [ "$now" -ge "$TGWS_HOLD_UNTIL" ]; }; then
+                TGWS_HOLD_UNTIL=0; tgws_probe_start
+            fi
             return 0 ;;
         on)
             if [ "$LAST_WAN_IFACE|$NET_KEY" != "$TGWS_NET" ] || [ $((now - TGWS_PROBE_TS)) -ge 1800 ]; then
                 tgws_probe_start; return 0
             fi
-            # ошибки фронтенда с прошлого раза — проверить сейчас (не чаще раза в минуту). Метка латиницей: toybox grep
-            # кириллицу в журнале не находит (31.12, стенд)
+            # Новое в журнале vttgws. Метки латиницей: toybox grep кириллицу в журнале не находит (31.12, стенд)
             sz=$(wc -c < "$TGWS_LOG" 2>/dev/null || echo 0)
-            if [ "$sz" -gt "$TGWS_LOG_SEEN" ] 2>/dev/null && [ $((now - TGWS_PROBE_TS)) -ge 60 ] && \
-                tail -c $((sz - TGWS_LOG_SEEN)) "$TGWS_LOG" 2>/dev/null | grep -q "FRONTERR"; then
-                TGWS_LOG_SEEN=$sz
-                tgws_probe_start; return 0
-            fi
             [ "$sz" -lt "$TGWS_LOG_SEEN" ] 2>/dev/null && TGWS_LOG_SEEN=0
+            if [ "$sz" -gt "$TGWS_LOG_SEEN" ] 2>/dev/null; then
+                tail -c $((sz - TGWS_LOG_SEEN)) "$TGWS_LOG" 2>/dev/null > "$TGWS_LOG.new"
+                TGWS_LOG_SEEN=$sz
+                # Итоги настоящих сеансов приложения (SESS): проба req_pq — сотни байт, а ТСПУ режет и дальше, на ~16 КБ.
+                # Сеанс с ответами от 64 КБ — фронтенд возит (счёт заморозок с нуля); 3 заморозки подряд без
+                # единого хорошего — на этой сети снимаем на 30 мин, Telegram как раньше
+                ok=$(grep -c "SESS OK" "$TGWS_LOG.new"); bad=$(grep -c "SESS BAD" "$TGWS_LOG.new")
+                [ "$ok" -gt 0 ] && TGWS_BAD_N=0
+                TGWS_BAD_N=$((TGWS_BAD_N + bad))
+                if [ "$ok" = 0 ] && [ "$TGWS_BAD_N" -ge 3 ]; then
+                    log "Telegram через фронтенд $TG_WS_FRONT: настоящие сеансы замирают ($TGWS_BAD_N подряд, ответ меньше 24 КБ и встал) — на этой сети выключаю на 30 мин, Telegram как раньше"
+                    rm -f "$TGWS_LOG.new"
+                    TGWS_BAD_N=0; TGWS_DCS=""; TGWS_STATE="fail"; TGWS_FAIL_NET="$TGWS_NET"
+                    TGWS_HOLD_UNTIL=$((now + 1800))
+                    tgws_rules_off
+                    return 0
+                fi
+                # ошибки фронтенда — проверить сейчас (не чаще раза в минуту)
+                if [ $((now - TGWS_PROBE_TS)) -ge 60 ] && grep -q "FRONTERR" "$TGWS_LOG.new"; then
+                    rm -f "$TGWS_LOG.new"
+                    tgws_probe_start; return 0
+                fi
+                rm -f "$TGWS_LOG.new"
+            fi
             [ "$sz" -gt 524288 ] 2>/dev/null && { tail -c 65536 "$TGWS_LOG" > "$TGWS_LOG.tmp"; cat "$TGWS_LOG.tmp" > "$TGWS_LOG"; rm -f "$TGWS_LOG.tmp"; TGWS_LOG_SEEN=0; } ;;
     esac
     [ "$TGWS_STATE" = on ] || return 0

@@ -1270,6 +1270,15 @@ details.sect > summary:active { background: var(--input); }
       <div class="s">Приложения Telegram телефона и раздачи ходят к серверам через WebSocket веб-версии (kwsN.web.telegram.org) — без VPN и WARP, если оператор этот адрес не закрыл (чаще открыт на домашнем Wi-Fi). На каждой сети модуль сначала проверяет, какие ДЦ отвечают; не отвечают — Telegram идёт как раньше. Только когда VPN выключен, звонков нет.</div></div>
     <label class="sw"><input type="checkbox" data-key="TG_WS"><span></span></label>
   </div>
+  <div class="row col">
+    <div class="txt"><div class="t">Раздача через строгий VPN-клиент</div>
+      <div class="s">Некоторые VPN-клиенты (Connect, Incy) пропускают только приложения телефона, а соединения ноутбука сбрасывают: DNS есть, сайты не открываются. Тогда модуль сам открывает эти соединения с телефона — строго через VPN. Звонки и игры по UDP так не заработают.</div></div>
+    <select data-key="TETHER_RELAY">
+      <option value="auto">Сам, если VPN сбрасывает раздачу</option>
+      <option value="1">Всегда при VPN</option>
+      <option value="0">Никогда</option>
+    </select>
+  </div>
 </div>
 </details>
 
@@ -2176,7 +2185,7 @@ const KEYS = ['VT_PAUSE','DNSPROXY_ENABLE','DNS_DIRECT','DNS_VPN','DNS_PHONE','D
   'STATUS_IN_DESCRIPTION','QUIC_BLOCK_APPS','QUIC_BLOCK_YT','QUIC_YT_FAKE','ZAPRET_ENABLE','ZAPRET2_STRATEGY','ZAPRET2_ARGS','ZAPRET2_FAKE_SNI','ZAPRET_MODE','ZAPRET_PHONE','ZAPRET_QUIC_BLOCK','ZAPRET_QUIC_FAKE','ZAPRET_EXCL_APPS',
   'ZAPRET_PER_NET','DNS_META_EU','DNS_META_ECS','DNS_META_UPSTREAMS','DNS_VIA_ZAPRET','YT_GGC_BLOCK','YT_DEAD_FAILFAST','YT_WSSIZE_RAMP','YT_RAMP_REQ','YT_RAMP_HOURS','YT_RACE','YT_QRACE','YT_RACE_TETHER','META_SWAP','YT_RETRY_MAX','ZAPRET_WATCHDOG','ZAPRET_AUTOPICK','ZAPRET_WATCHDOG_MIN',
   'TETHER_STEALTH','TETHER_TTL_STRICT','TETHER_TTL_FIX','ZAPRET_ALT','ZAPRET_ALT_MIN','ZAPRET_AUTO_FAIL',
-  'WARP_ENABLE','WARP_SPEED_HIST','WARP_CONF','WARP_I1','WARP_ENGINE','WARP_COUNTRY','WARP_MASQUE_SNI','WARP_MASQUE_PORT','WARP_MASQUE_H2','WARP_CHAIN','WARP_VIA_FX','WARP_CHAIN_SKIP','WARP_CHAIN_SKIP_TG','WARP_STRICT','WARP_STICK','WARP_GOOGLE','WARP_TELEGRAM','WARP_APPS','WARP_DOMAINS','WARP_PHONE','WARP_TETHER','WARP_ALL_PHONE','WARP_ALL_TETHER','WARP_ALL_RU','WARP_UP_MBIT','WARP_UP_CHAIN_MBIT','WARP_TCPDEAD','WARP_WL','WARP_ALL_EXCL','OPERA_ALL_PHONE','OPERA_ALL_TETHER','OPERA_ALL_RU','OPERA_ENABLE','OPERA_FX_COUNTRY','OPERA_FX_QUIC','OPERA_DOMAINS','OPERA_TELEGRAM','OPERA_GOOGLE','OPERA_APPS','OPERA_PHONE','OPERA_TETHER','TG_WS','TG_WS_FRONT'];   // = CONF_KEYS в service.sh
+  'WARP_ENABLE','WARP_SPEED_HIST','WARP_CONF','WARP_I1','WARP_ENGINE','WARP_COUNTRY','WARP_MASQUE_SNI','WARP_MASQUE_PORT','WARP_MASQUE_H2','WARP_CHAIN','WARP_VIA_FX','WARP_CHAIN_SKIP','WARP_CHAIN_SKIP_TG','WARP_STRICT','WARP_STICK','WARP_GOOGLE','WARP_TELEGRAM','WARP_APPS','WARP_DOMAINS','WARP_PHONE','WARP_TETHER','WARP_ALL_PHONE','WARP_ALL_TETHER','WARP_ALL_RU','WARP_UP_MBIT','WARP_UP_CHAIN_MBIT','WARP_TCPDEAD','WARP_WL','WARP_ALL_EXCL','OPERA_ALL_PHONE','OPERA_ALL_TETHER','OPERA_ALL_RU','OPERA_ENABLE','OPERA_FX_COUNTRY','OPERA_FX_QUIC','OPERA_DOMAINS','OPERA_TELEGRAM','OPERA_GOOGLE','OPERA_APPS','OPERA_PHONE','OPERA_TETHER','TG_WS','TG_WS_FRONT','TETHER_RELAY'];   // = CONF_KEYS в service.sh
 // интервал в минутах человеческим языком: 15 -> «15 минут», 180 -> «3 часа»
 function fmtMin(v, def) {
   const m = +v || def;

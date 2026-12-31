@@ -6,6 +6,38 @@ import (
 	"unsafe"
 )
 
+// bindDev — сокет только через этот интерфейс (SO_BINDTODEVICE)
+func bindDev(dev string) func(network, address string, c syscall.RawConn) error {
+	return func(network, address string, c syscall.RawConn) error {
+		if dev == "" {
+			return nil
+		}
+		var serr error
+		err := c.Control(func(fd uintptr) {
+			serr = syscall.SetsockoptString(int(fd), syscall.SOL_SOCKET, syscall.SO_BINDTODEVICE, dev)
+		})
+		if err != nil {
+			return err
+		}
+		return serr
+	}
+}
+
+// markSock — метка сокета (SO_MARK): сеть VPN по правилам netd, без привязки к интерфейсу
+func markSock(mark int) func(network, address string, c syscall.RawConn) error {
+	return func(network, address string, c syscall.RawConn) error {
+		if mark == 0 {
+			return nil
+		}
+		var serr error
+		err := c.Control(func(fd uintptr) { serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_MARK, mark) })
+		if err != nil {
+			return err
+		}
+		return serr
+	}
+}
+
 // origDst — адрес, куда шло соединение до REDIRECT (SO_ORIGINAL_DST)
 func origDst(c *net.TCPConn) (*net.TCPAddr, error) {
 	rc, err := c.SyscallConn()

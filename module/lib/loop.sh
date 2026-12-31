@@ -195,6 +195,7 @@ handle_change() {
 
     dns_watchdog
     dns_vpn_guard
+    tether_relay_guard
 
     FORCE_UPDATE=0
 
@@ -451,6 +452,7 @@ cleanup_on_exit() {
     warp_fx_down
     opera_down quiet
     tgws_down quiet
+    relay_down quiet
     ru_off
     adg_apps_sync off
     # в конце: zapret_down -> phone_status_refresh -> update_status писал
