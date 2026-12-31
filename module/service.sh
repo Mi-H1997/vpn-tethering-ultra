@@ -822,7 +822,13 @@
 # v3.31.0-fork8 (форк Mi-H1997, 31.12) — fork7 на телефоне не помог: INVALID и kill-switch — 0 отбросов, а ya.ru у ноутбука
 #   висит после рукопожатия TLS (даже ответ 302). На эмуляторе нет скрытия раздачи (нет rmnet), на телефоне весь трафик
 #   раздачи шёл через nfqws2 TTL (raw PREROUTING, очередь 205) — и через VPN, где TTL раздачи оператору не виден.
-#   ttlfix_reconcile: VPN_TETHER_MODE=on — хуки TTL снимаем; раздача снова напрямую — ставим.
+#   ttlfix_reconcile: VPN_TETHER_MODE=on — хуки TTL снимаем; раздача снова напрямую — ставим. (Откат в fork9.)
+# v3.31.0-fork9 (форк Mi-H1997, 31.12) — логи, по которым видно место обрыва. Причина зависаний на телефоне ещё НЕ найдена.
+#   lib/pathtest.sh + bin/vttgws cap: «Отправить логи» само открывает сайты с телефона и от тестового ПК (netns на veth, путь
+#   раздачи) и слушает раздачу, туннель и мобильную сеть: по каждому соединению — на каком переходе пропали байты.
+#   Полный журнал vpn_tether_full.log — всегда, независимо от «Подробного журнала». rules_check — что стоит после перехода.
+#   conntrack с байтами, iptables-save -c двумя снимками, очереди NFQUEUE, dmesg, logcat.
+#   Откат fork8: хуки TTL стоят и при VPN — при переходе на «напрямую» 30 пакетов уходили оператору с чужим TTL.
 # ============================================================================
 # ============================================================================
 
@@ -2225,7 +2231,7 @@ trap 'cleanup_on_exit' TERM INT
 # Прошлый лог не затираем: после ребута он — единственный след того, что
 # случилось (20.10 так потеряли "iif netd|wlan2")
 [ -s "$LOG_FILE" ] && mv -f "$LOG_FILE" "$LOG_FILE.prev" 2>/dev/null
-echo "=== VPN Tether v3.31.0-fork8 Started $(date) ===" > "$LOG_FILE"
+echo "=== VPN Tether v3.31.0-fork9 Started $(date) ===" > "$LOG_FILE"
 
 log "Daemon started with PID $$"
 # googlevideo.com напрямую — только через обход: до запуска nfqws DROP (YT_HOLD_MAX, снимает yt_hold_check)
@@ -2251,6 +2257,9 @@ fi
 log "Config: DNSPROXY=$DNSPROXY_ENABLE HW_OFFLOAD_OFF=$DISABLE_HW_OFFLOAD CT_FLUSH=$TARGETED_CT_FLUSH KILL_SWITCH=$KILL_SWITCH STRICT=$KILL_SWITCH_STRICT WATCHDOG=$RULE_WATCHDOG DNS_DIRECT=$DNS_DIRECT DNS_VPN=$DNS_VPN DNS_PHONE=$DNS_PHONE QUIC_BLOCK=[${QUIC_BLOCK_APPS}]/yt=$QUIC_BLOCK_YT/fake=$QUIC_YT_FAKE ZAPRET=$ZAPRET_ENABLE/$ZAPRET_MODE/$ZAPRET2_STRATEGY/per_net=$ZAPRET_PER_NET YT_DEAD=$YT_DEAD_FAILFAST/retry=$YT_RETRY_MAX WATCHDOG=$ZAPRET_WATCHDOG/${ZAPRET_WATCHDOG_MIN}m META_EU=$DNS_META_EU/$DNS_META_ECS HEALTH=${DNS_HEALTH_INTERVAL}/${DNS_HEALTH_RECOVER}s ct_bin=${CONNTRACK_BIN:-none} dnsproxy=${DNSPROXY_BIN:-none}"
 
 disable_hw_offload
+# fork9: пакеты и байты по каждому соединению в conntrack — в «Отправить логи» видно, на каком соединении и в какую
+# сторону встало (orig/reply). Нагрузка — два счётчика на соединение
+echo 1 > /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null
 stealth_apply
 
 [ ! -f "$FLAG_FILE" ] && { touch "$FLAG_FILE"; log "VPN mode ENABLED by default after reboot"; }

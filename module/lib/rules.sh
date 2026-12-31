@@ -632,7 +632,9 @@ myvpn_is_tun || { $ip link set dev "$TUN_NAME" mtu "$tun_mtu" 2>/dev/null && \
     $iptables -A "$CHAIN_MSS" -o "$TUN_NAME" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss "$tcp_mss"
     $iptables -A "$CHAIN_MSS" -i "$TUN_NAME" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss "$tcp_mss"
 
-    $iptables -C FORWARD -j "$CHAIN_MSS" 2>/dev/null || $iptables -I FORWARD $((fp + 1)) -j "$CHAIN_MSS"
+    # раньше ESTABLISHED (fork9): SYN-ACK — уже ESTABLISHED, до цепочки за ним не доходил, и MSS ответа резал только Android
+    # (tetherctrl_mangle_FORWARD, по MTU). На эмуляторе разницы нет — это страховка, а не найденная причина
+    $iptables -C FORWARD -j "$CHAIN_MSS" 2>/dev/null || $iptables -I FORWARD $fp -j "$CHAIN_MSS"
 
     # 3. Разрешающие правила — ACCEPT (не RETURN: на Android политика FORWARD=DROP,
     #    RETURN вернёт пакет в цепочку и он дропнется без явного ACCEPT)
@@ -832,6 +834,7 @@ apply_state() {
 
     if [ "$vpn_active" != "$LAST_VPN_ACTIVE" ] || [ "$tether_ifaces" != "$LAST_TETHER_IFACES" ] || [ "$FORCE_UPDATE" -eq 1 ]; then
         log "State: tun=$tun_idx vpn=$vpn_active tether=[$tether_ifaces] target=$(is_vpn_tether_enabled && echo vpn || echo direct) profile=$CURRENT_NET_PROFILE"
+        RULES_CHECK_PENDING=1
     fi
 
     if ! $vpn_active; then
@@ -1003,5 +1006,51 @@ tether_health() {
     if [ $((now - TH_SUM_TS)) -ge 600 ]; then
         log "Раздача через $TUN_NAME за $(( (now - TH_SUM_TS) / 60 )) мин: к туннелю $((up - TH_SUM_UP)) пак., обратно $((dn - TH_SUM_DN)) пак."
         TH_SUM_TS=$now; TH_SUM_UP=$up; TH_SUM_DN=$dn
+    fi
+}
+
+# ============================================================================
+# Проверка правил после каждого перехода (fork9): что должно стоять в этом режиме и стоит ли. Одна строка в журнал;
+# чего-то нужного нет — WARNING с перечнем. 31.12: по логам нельзя было сказать, вернулась ли очередь TTL после
+# VPN -> напрямую (она в raw, а сборщик смотрел только filter/nat/mangle) и стоит ли обход.
+# ============================================================================
+RULES_CHECK_PENDING=0
+rules_check() {
+    local ok="" miss="" i r rules
+    rules=$(ip_rule_dump)
+    for i in $LAST_TETHER_IFACES; do
+        case "$VPN_TETHER_MODE" in
+            on)
+                case "$rules" in *"iif $i lookup $LAST_TUN_INDEX"*|*"iif $i lookup $TUN_NAME"*|*"iif $i [detached] lookup"*) ok="$ok $i->$TUN_NAME" ;; *) miss="$miss ip-rule:$i->$LAST_TUN_INDEX" ;; esac ;;
+            *)
+                r=$(printf '%s\n' "$rules" | awk -v i="$i" '$0 ~ ("iif " i " ") && !/^3000:/ { print $NF; exit }')
+                if [ -n "$r" ]; then ok="$ok $i->$r"; else miss="$miss netd-rule:$i"; fi ;;
+        esac
+    done
+    if [ "$KILL_SWITCH" = 1 ] && [ "$VPN_TETHER_MODE" != off ] && [ "$VPN_TETHER_MODE" != degraded ]; then
+        $iptables -C FORWARD -j "$CHAIN_GUARD" 2>/dev/null && ok="$ok guard:$GUARD_STATE" || miss="$miss guard"
+    fi
+    if [ "$VPN_TETHER_MODE" = on ]; then
+        $iptables -C FORWARD -j "$CHAIN_FWD" 2>/dev/null && ok="$ok fwd" || miss="$miss fwd"
+        $iptables -t nat -C POSTROUTING -j "$CHAIN_POST" 2>/dev/null && ok="$ok masq" || miss="$miss masq"
+        $iptables -C FORWARD -j "$CHAIN_INV" 2>/dev/null && ok="$ok inv" || miss="$miss inv"
+    fi
+    if [ -n "$LAST_TETHER_IFACES" ]; then
+        $iptables -t nat -C PREROUTING -j "$CHAIN_DNS" 2>/dev/null && ok="$ok dns:${DNS_STATE:-?}" || ok="$ok dns:нет"
+    fi
+    if [ "$TTLFIX_ON" = 1 ] && [ -n "$LAST_TETHER_IFACES" ]; then
+        r=0; for i in $LAST_TETHER_IFACES; do $iptables -t raw -C PREROUTING -i "$i" -j "$CHAIN_TTLFIX" 2>/dev/null && r=$((r + 1)); done
+        [ "$r" -gt 0 ] && ok="$ok ttl:очередь-$TTLFIX_QNUM" || miss="$miss ttl:нет-очереди-$TTLFIX_QNUM"
+    fi
+    if [ "$ZAPRET_STATE" = on ]; then
+        $iptables -t mangle -C POSTROUTING -j "$CHAIN_ZAPRET" 2>/dev/null && ok="$ok обход:очередь-$ZAPRET_QNUM" || miss="$miss обход"
+    else
+        ok="$ok обход:$ZAPRET_STATE"
+    fi
+    [ -n "$RELAY_ON" ] && ok="$ok ретранслятор"
+    if [ -n "$miss" ]; then
+        log "WARNING: проверка правил (режим $VPN_TETHER_MODE, tun $TUN_NAME): нет$miss; есть:$ok"
+    else
+        log "Проверка правил (режим $VPN_TETHER_MODE, tun $TUN_NAME): всё на месте:$ok"
     fi
 }

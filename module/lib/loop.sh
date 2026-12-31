@@ -211,6 +211,9 @@ handle_change() {
     dns_watchdog
     dns_vpn_guard
     tether_relay_guard
+    # после перехода — что стоит (через проход: обход, DNS и TTL встают своими путями чуть позже)
+    if [ "$RULES_CHECK_PENDING" = 2 ]; then RULES_CHECK_PENDING=0; rules_check
+    elif [ "$RULES_CHECK_PENDING" = 1 ]; then RULES_CHECK_PENDING=2; fi
 
     FORCE_UPDATE=0
 

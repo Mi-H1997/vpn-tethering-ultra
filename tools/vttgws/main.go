@@ -13,6 +13,7 @@
 //	vttgws probe [-front 149.154.167.220] [-dc 2,4]   — req_pq_multi через фронтенд, 0 = ответил каждый ДЦ
 //	vttgws mtp   -to 149.154.167.51:443               — то же напрямую к адресу (проверка стенда через REDIRECT)
 //	vttgws relay -listen 0.0.0.0:18091 -dev tun0      — раздача через VPN, который режет чужие соединения (relay.go)
+//	vttgws cap   -dev rndis0,tun77,rmnet_data2 -sec 20 — захват для логов: где встало каждое соединение (cap_linux.go)
 //	vttgws dnsq  -to 198.18.0.2 -name ya.ru           — адреса A от DNS-сервера, по строке (dnsq.go)
 //
 // TLS без проверки сертификата: содержимое и так шифрует MTProto, а сервер приложение проверяет само (RSA, DH);
@@ -77,7 +78,7 @@ var (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp|relay|dnsq [flags]")
+		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp|relay|dnsq|cap [flags]")
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
@@ -88,6 +89,8 @@ func main() {
 	qname := fs.String("name", "www.google.com", "dnsq: имя")
 	dev := fs.String("dev", "", "relay: интерфейс VPN (без -mark — SO_BINDTODEVICE)")
 	mark := fs.String("mark", "", "relay: метка сети VPN (SO_MARK), как у netd")
+	clients := fs.String("clients", "", "cap: какие из -dev — устройства раздачи")
+	sec := fs.Int("sec", 20, "cap: сколько секунд слушать (устройства — в -dev, от клиента к серверу)")
 	timeout := fs.Duration("timeout", 8*time.Second, "probe/mtp: тайм-аут")
 	fs.BoolVar(&verbose, "v", false, "каждое соединение в журнал")
 	_ = fs.Parse(os.Args[2:])
@@ -125,6 +128,8 @@ func main() {
 		if !ok {
 			os.Exit(1)
 		}
+	case "cap":
+		capRun(*dev, *clients, *sec)
 	case "dnsq":
 		ips, err := dnsQuery(*to, *qname, *timeout)
 		if err != nil {
@@ -147,7 +152,7 @@ func main() {
 		}
 		fmt.Printf("%s OK %d ms\n", *to, time.Since(t0).Milliseconds())
 	default:
-		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp|relay|dnsq [flags]")
+		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp|relay|dnsq|cap [flags]")
 		os.Exit(2)
 	}
 }

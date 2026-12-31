@@ -8,8 +8,21 @@ WARP_RESTART_FLAG=/data/local/tmp/vpn_tether_restart   # webctl restart: бло�
 restart_flag_fresh() { [ -n "$(find "$WARP_RESTART_FLAG" -mmin -1 2>/dev/null)" ]; }   # флаг моложе минуты
 LOG_DAY=""   # дата последней строки журнала (log): при смене — строка «=== ДД.ММ.ГГГГ ===»
 
+# Полный журнал (fork9) — всегда и всё, отдельным файлом для «Отправить логи»: сбой уже случился, а «Подробный журнал» был
+# выключен — и переходов режима в логе нет. Перезапуск его не стирает; до 512 КБ и прежний .old. Размер — раз в 50 строк
+LOG_FULL="/data/local/tmp/vpn_tether_full.log"
+LOG_FULL_N=0
+log_full() {
+    if [ $((LOG_FULL_N % 50)) -eq 0 ] && [ "$(wc -c < "$LOG_FULL" 2>/dev/null || echo 0)" -gt 512000 ]; then
+        mv -f "$LOG_FULL" "$LOG_FULL.old" 2>/dev/null
+    fi
+    LOG_FULL_N=$((LOG_FULL_N + 1))
+    echo "[$(date '+%d.%m %H:%M:%S')] $*" >> "$LOG_FULL"
+}
+
 # В журнал — только WARNING и ERROR; остальное — при LOG_VERBOSE=1 («Подробный журнал»)
 log() {
+    log_full "$*"
     case "$1" in WARNING*|ERROR*) ;; *) [ "$LOG_VERBOSE" = 1 ] || return 0 ;; esac
     local msg="$*"
     
