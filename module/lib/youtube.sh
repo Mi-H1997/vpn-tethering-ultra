@@ -593,7 +593,7 @@ yt_hold_check() {
         log "YouTube: обход включился через $(( $(date +%s) - YT_HOLD_TS )) с — googlevideo снова пускаю"
         yt_hold_off
     elif [ $(( $(date +%s) - YT_HOLD_TS )) -ge "${YT_HOLD_MAX:-60}" ]; then
-        log "YouTube: обход не включился за ${YT_HOLD_MAX:-60} с — googlevideo пускаю без него"
+        log "WARNING: YouTube: обход не включился за ${YT_HOLD_MAX:-60} с — googlevideo пускаю без него"
         yt_hold_off
     fi
 }

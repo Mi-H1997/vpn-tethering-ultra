@@ -24,8 +24,11 @@ case "$ARCH" in
         set_perm "$MODPATH/bin/usque-arm64"     0 0 0755
         rm -f "$MODPATH/bin/usque-arm"
         rm -f "$MODPATH/bin/vttgws-arm"
+        rm -f "$MODPATH/bin/sing-box-arm" "$MODPATH/bin/vtvpn-arm"
+        set_perm "$MODPATH/bin/sing-box-arm64" 0 0 0755
+        set_perm "$MODPATH/bin/vtvpn-arm64" 0 0 0755
         set_perm "$MODPATH/bin/vttgws-arm64"    0 0 0755
-        ui_print "- conntrack v1.4.8 + dnsproxy v0.87.1 + nfqws2 (zapret2) + AmneziaWG + curl 8.23.0 + vtfox + hev-socks5-tproxy 2.15.0 + usque v4.2.1, arm64"
+        ui_print "- conntrack v1.4.8 + dnsproxy v0.87.1 + nfqws2 (zapret2) + AmneziaWG + curl 8.23.0 + vtfox + hev-socks5-tproxy 2.15.0 + usque v4.2.1 + sing-box v1.14.13, arm64"
         ;;
     arm)
         rm -f "$MODPATH/bin/conntrack-arm64" "$MODPATH/bin/dnsproxy-arm64" "$MODPATH/bin/vtfox-arm64" "$MODPATH/bin/hev-socks5-tproxy-arm64"               "$MODPATH/bin/amneziawg-go-arm64" "$MODPATH/bin/awg-arm64"
@@ -50,8 +53,11 @@ case "$ARCH" in
         rm -f "$MODPATH/bin/usque-arm64"
         set_perm "$MODPATH/bin/usque-arm"       0 0 0755
         rm -f "$MODPATH/bin/vttgws-arm64"
+        rm -f "$MODPATH/bin/sing-box-arm64" "$MODPATH/bin/vtvpn-arm64"
+        set_perm "$MODPATH/bin/sing-box-arm" 0 0 0755
+        set_perm "$MODPATH/bin/vtvpn-arm" 0 0 0755
         set_perm "$MODPATH/bin/vttgws-arm"      0 0 0755
-        ui_print "- conntrack v1.4.8 + dnsproxy v0.87.1 + nfqws2 (zapret2) + AmneziaWG + curl 8.23.0 + vtfox + hev-socks5-tproxy 2.15.0 + usque v4.2.1, armv7"
+        ui_print "- conntrack v1.4.8 + dnsproxy v0.87.1 + nfqws2 (zapret2) + AmneziaWG + curl 8.23.0 + vtfox + hev-socks5-tproxy 2.15.0 + usque v4.2.1 + sing-box v1.14.13, armv7"
         ;;
     *)
         # неизвестная арх — оставляем оба, service.sh выберет по uname -m
@@ -83,7 +89,8 @@ case "$ARCH" in
         set_perm "$MODPATH/bin/usque-arm"       0 0 0755
         set_perm "$MODPATH/bin/vttgws-arm64"    0 0 0755
         set_perm "$MODPATH/bin/vttgws-arm"      0 0 0755
-        ui_print "- conntrack v1.4.8 + dnsproxy v0.87.1 + nfqws2 (zapret2) + AmneziaWG + curl 8.23.0 + vtfox + hev-socks5-tproxy 2.15.0 + usque v4.2.1, arm64+armv7"
+        for a in arm64 arm; do set_perm "$MODPATH/bin/sing-box-$a" 0 0 0755; set_perm "$MODPATH/bin/vtvpn-$a" 0 0 0755; done
+        ui_print "- conntrack v1.4.8 + dnsproxy v0.87.1 + nfqws2 (zapret2) + AmneziaWG + curl 8.23.0 + vtfox + hev-socks5-tproxy 2.15.0 + usque v4.2.1 + sing-box v1.14.13, arm64+armv7"
         ;;
 esac
 # свой curl — на прошивках без системного (Xiaomi): модуль находит его по PATH
@@ -186,7 +193,8 @@ else
 fi
 ui_print " "
 ui_print "VPN Tether — что дальше:"
-ui_print "- Настройки: значок модуля в KernelSU/APatch, в Magisk — приложение VPN Tether (APK в релизе на GitHub)"
+ui_print "- Управление и свой VPN: приложение VPN Tether (APK в релизе на GitHub), дайте ему root"
+ui_print "- Все настройки: значок модуля в KernelSU/APatch или то же приложение"
 ui_print "- Кнопка Action: переключить раздачу VPN / напрямую"
 ui_print "- Сайты не открываются: вкладка Обход, подбор стратегии"
 ui_print "- Telegram и то, что обход не берёт: вкладка «Выходы», WARP"

@@ -8,7 +8,9 @@ WARP_RESTART_FLAG=/data/local/tmp/vpn_tether_restart   # webctl restart: бло�
 restart_flag_fresh() { [ -n "$(find "$WARP_RESTART_FLAG" -mmin -1 2>/dev/null)" ]; }   # флаг моложе минуты
 LOG_DAY=""   # дата последней строки журнала (log): при смене — строка «=== ДД.ММ.ГГГГ ===»
 
+# В журнал — только WARNING и ERROR; остальное — при LOG_VERBOSE=1 («Подробный журнал»)
 log() {
+    case "$1" in WARNING*|ERROR*) ;; *) [ "$LOG_VERBOSE" = 1 ] || return 0 ;; esac
     local msg="$*"
     
     if [ "$msg" = "$LAST_LOG_MSG" ]; then
@@ -57,6 +59,7 @@ log() {
 # Из фоновых подоболочек (закрытие сокетов «весь трафик»): только дописать строку — без ротации и счётчика повторов,
 # они в основном процессе; иначе фон и цикл могли одновременно переносить журнал в .old (ревью 28.11)
 log_bg() {
+    case "$1" in WARNING*|ERROR*) ;; *) [ "$LOG_VERBOSE" = 1 ] || return 0 ;; esac
     echo "[$(date '+%H:%M:%S')] $*" >> "$LOG_FILE"
     $ANDROID_LOG -t vpn_tether "$*" 2>/dev/null || true
 }
@@ -318,7 +321,7 @@ ip_rule_del_all() {
         rule="${rule## }"
         rule="${rule%% }"
         [ -z "$rule" ] && continue
-        $ip rule del $rule 2>/dev/null || log "Failed to delete rule: $rule"
+        $ip rule del $rule 2>/dev/null || log "WARNING: Failed to delete rule: $rule"
     done < "$RULES_FILE"
     rm -f "$RULES_FILE"
 }

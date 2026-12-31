@@ -14,8 +14,8 @@
 [![APatch](https://img.shields.io/badge/APatch-%D0%BF%D0%BE%D0%B4%D0%B4%D0%B5%D1%80%D0%B6%D0%B8%D0%B2%D0%B0%D0%B5%D1%82%D1%81%D1%8F-green)](https://github.com/bmax121/APatch)
 [![Android](https://img.shields.io/badge/Android-arm64%20%7C%20armv7-3ddc84?logo=android&logoColor=white)](#совместимость)
 
-[Скачать](https://github.com/JagKubarev/vpn-tethering-ultra/releases/latest) ·
-[Приложение (APK)](https://github.com/JagKubarev/vpn-tethering-ultra/releases/latest) ·
+[Скачать](https://github.com/Mi-H1997/vpn-tethering-ultra/releases/latest) ·
+[Приложение (APK)](https://github.com/Mi-H1997/vpn-tethering-ultra/releases/latest) ·
 [Telegram](https://t.me/kubarev_mods) ·
 [Чат](https://t.me/+0PwX1WxG4wYxYTky) ·
 [4PDA](https://4pda.to/forum/index.php?showtopic=1097835) ·
@@ -27,6 +27,9 @@
 </div>
 
 ---
+
+> Это форк [JagKubarev/vpn-tethering-ultra](https://github.com/JagKubarev/vpn-tethering-ultra): к модулю добавлены свой VPN
+> (отдельное VPN-приложение не нужно), Telegram через веб-фронтенд, раздача через строгие VPN-клиенты и новое приложение.
 
 Модуль превращает телефон с root в точку доступа, через которую интернет работает так же, как на самом телефоне, —
 через VPN или напрямую, но с шифрованным DNS и обходом блокировок. Переключение одной кнопкой, настройка в WebUI,
@@ -77,6 +80,12 @@ VPN: сбивает распознавание, а сами данные иду�
 
 ## Возможности
 
+### Свой VPN и приложение
+- **VPN без VPN-приложения.** Добавьте ссылку сервера (vless, vmess, trojan, ss, hysteria2, socks, http), подписку или JSON sing-box — модуль
+  подключится сам, от root, и раздача пойдёт через него. Своих серверов у проекта нет.
+- **Сторож.** Сервер замолчал — модуль перезапускает ядро, потом берёт самый быстрый запасной и возвращается, когда основной оживёт.
+- **Приложение VPN Tether:** кнопка, время и скорость, серверы со сдвигами, QR-коды, плитка в шторке, страницы раздачи, обхода, DNS, Telegram, WARP и сервиса.
+
 ### Раздача и защита
 - **Через VPN или напрямую.** Wi-Fi-точка и USB-модем выходят через VPN-клиент телефона (любой, который поднимает `tun*`) или через
   оператора. Переключение — кнопкой Action или в WebUI; после перезагрузки включён режим VPN.
@@ -114,7 +123,7 @@ VPN: сбивает распознавание, а сами данные иду�
 - Если в вашей сети кэш оператора не отвечает на быстрый запуск YouTube (Дом.ру, МТС — ролик стартует на 4–5 с позже), WebUI об этом скажет.
 
 ### Удобство
-- **WebUI** — в KernelSU и APatch прямо в менеджере, в Magisk через приложение VPN Tether. Проверка сайтов и сети, журнал, «Отправить логи» без личных адресов.
+- **Приложение VPN Tether** — всё нужное на понятных страницах. **WebUI** со всеми настройками — в KernelSU и APatch прямо в менеджере, в Magisk через приложение. Проверка сайтов и сети, журнал, «Отправить логи» без личных адресов.
 - **Пауза модуля** одной кнопкой: обход, DNS и выходы выключаются, настройки остаются.
 - Обновление через менеджер, с перечнем изменений. Настройки обновление не трогает.
 
@@ -145,13 +154,14 @@ VPN: сбивает распознавание, а сами данные иду�
 ## Установка
 
 1. Скачайте `VPN_Tethering_Ultra_vX.Y.Z.zip` со страницы
-   [последнего релиза](https://github.com/JagKubarev/vpn-tethering-ultra/releases/latest).
+   [последнего релиза](https://github.com/Mi-H1997/vpn-tethering-ultra/releases/latest).
 2. Установите zip через менеджер KernelSU, Magisk или APatch и перезагрузите телефон.
    В списке модулей он называется **VPN Tether** (с 3.26.0; id `vpn-to-hotspot-usb` прежний).
-3. Включите раздачу Wi-Fi или USB как обычно. Режим переключается кнопкой **Action** у модуля,
-   настройки — в **WebUI**. В KernelSU и APatch WebUI открывается из менеджера, в Magisk —
-   через приложение **VPN Tether** ([скачать APK](https://github.com/JagKubarev/vpn-tethering-ultra/releases/latest) — `VPN_Tether_*.apk` в каждом релизе, Android 8.0+;
-   подробнее — [app/README.md](app/README.md)). Оно же открывает WebUI и на KernelSU без менеджера.
+3. Поставьте приложение **VPN Tether** ([скачать APK](https://github.com/Mi-H1997/vpn-tethering-ultra/releases/latest) — `VPN_Tether_*.apk` в релизе, Android 8.0+;
+   подробнее — [app/README.md](app/README.md)) и дайте ему root: в KernelSU и APatch — в списке «Суперпользователь»,
+   в Magisk — «Разрешить» в окне запроса.
+4. Нужен свой VPN — добавьте ссылку или подписку и нажмите кнопку на главной. Раздачу Wi-Fi или USB включайте как обычно.
+   Режим раздачи переключается в приложении или кнопкой **Action** у модуля.
 
 При первой установке создаётся `/data/adb/vpn_tether.conf` с закомментированными примерами.
 При обновлении модуля этот файл не трогается — настройки сохраняются.
@@ -166,7 +176,7 @@ VPN: сбивает распознавание, а сами данные иду�
 ### Сборка из исходников
 
 ```sh
-git clone https://github.com/JagKubarev/vpn-tethering-ultra.git
+git clone https://github.com/Mi-H1997/vpn-tethering-ultra.git
 cd vpn-tethering-ultra/module && zip -r ../vpn-tethering-ultra.zip .
 ```
 
@@ -349,6 +359,7 @@ VPN-клиента отвечает адресом вида `240.0.0.140`. Andro
 | 3.29.0 | Пауза модуля (`VT_PAUSE`); скрытие раздачи — всё с TTL 64, исправление TTL по умолчанию; окно «Вышла новая версия» со списком изменений; `vt_soft_crck_v6` по умолчанию, запасные стратегии мимо подбора, synack всем, проверка YouTube API; WARP: MASQUE на российской площадке → AmneziaWG, занятый туннель не снимается; WebUI: один раскрытый раздел, DNS тремя кнопками. |
 | 3.30.0 | Видео с кэшей оператора без обрыва на 2-й секунде; WARP на YOTA на любом порту; .ru/.рф/.su через Яндекс DNS; скорость WARP по часам; логи без личных адресов; nfqws2 1.0.9. |
 | 3.31.0 | Firefox VPN вместо прокси Opera, вход в Mozilla с телефона; страна выхода WARP; MASQUE на 32-битных; стратегия `vt_soft_crck_v6_long` с тремя приёмами; загрузки Play без потолка; гео-DoH по сервисам; закрыты утечки на переключениях; nfqws1 вырезан. |
+| 3.31.0-fork4 | Форк: свой VPN на sing-box со сторожем, приложение 2.0, журналы только с предупреждениями и ошибками |
 
 </details>
 
@@ -361,6 +372,7 @@ VPN-клиента отвечает адресом вида `240.0.0.140`. Andro
 |---|---|---|---|
 | `nfqws2` | zapret2 v1.0.9, своя сборка с одной правкой ([`tools/nfqws2-build`](tools/nfqws2-build)) | [bol-van/zapret2](https://github.com/bol-van/zapret2) | MIT ([`zapret2/LICENSE`](module/zapret2/LICENSE), источники — [`zapret2/SOURCE.txt`](module/zapret2/SOURCE.txt)) |
 | Lua, подделки, стратегии nfqws2 | из nfqws2-android v3.0.0 и v3.1.1 | [Dea1hwa1cher/nfqws2-android](https://github.com/Dea1hwa1cher/nfqws2-android), [kinlay0/zapret2-discord-youtube-strats](https://github.com/kinlay0/zapret2-discord-youtube-strats); авторы стратегий — [`meta.tsv`](module/zapret2/strategies/meta.tsv) | MIT |
+| `sing-box` (свой VPN) | 1.14.13, своя сборка без правок ([`tools/sing-box`](tools/sing-box)) | [SagerNet/sing-box](https://github.com/SagerNet/sing-box) | GPL-3.0 ([`sing-box.LICENSE`](module/bin/sing-box.LICENSE), [`sing-box.SOURCE`](module/bin/sing-box.SOURCE)) |
 | `vtfox` (клиент Firefox VPN) | свой | [`tools/vtfox`](tools/vtfox), порядок обмена — из fxpool-proxy, QUIC — [quic-go](https://github.com/quic-go/quic-go) 0.60.0 | GPL-3.0; fxpool-proxy и quic-go — MIT ([`vtfox.LICENSE`](module/bin/vtfox.LICENSE)) |
 | `hev-socks5-tproxy` | 2.15.0 | [heiher/hev-socks5-tproxy](https://github.com/heiher/hev-socks5-tproxy) | MIT ([`hev-socks5-tproxy.LICENSE`](module/bin/hev-socks5-tproxy.LICENSE)) |
 | `curl` (запасной, если в прошивке нет своего) | 8.23.0 с OpenSSL 3.6.5, ngtcp2 1.26.0, nghttp3 1.19.0 | [curl](https://github.com/curl/curl), [OpenSSL](https://github.com/openssl/openssl) | curl ([`curl.LICENSE`](module/bin/curl.LICENSE)), Apache-2.0 ([`openssl.LICENSE`](module/bin/openssl.LICENSE)), MIT ([`ngtcp2.LICENSE`](module/bin/ngtcp2.LICENSE), [`nghttp3.LICENSE`](module/bin/nghttp3.LICENSE)) |
@@ -370,7 +382,7 @@ VPN-клиента отвечает адресом вида `240.0.0.140`. Andro
 | `awg` | из amneziawg-tools v3.1.20260812 | [amnezia-vpn/amneziawg-tools](https://github.com/amnezia-vpn/amneziawg-tools) | GPL-2.0 ([`awg.LICENSE`](module/bin/awg.LICENSE); сборка — [`amneziawg.SOURCE`](module/bin/amneziawg.SOURCE), исходники — [`third_party/amneziawg/`](third_party/amneziawg/)) |
 | `usque` | v4.2.1 (armv7 — своя сборка, [`tools/usque`](tools/usque)) | [Diniboy1123/usque](https://github.com/Diniboy1123/usque) | MIT ([`usque.LICENSE`](module/bin/usque.LICENSE), [`usque.SOURCE`](module/bin/usque.SOURCE)) |
 
-Свои небольшие программы (GPL-3.0): [`vtqrace`](tools/vtqrace/) и [`vtrace`](tools/vtrace/) — гонки соединений к видеосерверам YouTube, [`vtpoke`](tools/vtpoke/) — пустой ACK
+Свои небольшие программы (GPL-3.0): [`vtvpn`](tools/vtvpn/) — серверы, подписки и сторож своего VPN, [`vtqrace`](tools/vtqrace/) и [`vtrace`](tools/vtrace/) — гонки соединений к видеосерверам YouTube, [`vtpoke`](tools/vtpoke/) — пустой ACK
 в притихшие соединения, [`vtswap`](tools/vtswap/) — подмена портов в сбои Instagram и WhatsApp, [`vtgid`](tools/vtgid/) — запуск команд с нужной группой.
 
 **Что делает каждый файл, когда запускается, куда ходит и как сверить его сумму — в [docs/binaries.md](docs/binaries.md).**
@@ -384,7 +396,7 @@ VPN-клиента отвечает адресом вида `240.0.0.140`. Andro
 | Путь | Что там |
 |---|---|
 | [`module/`](module/) | Сам модуль — из этой папки собирается zip |
-| [`app/`](app/) | Приложение «VPN Tether»: WebUI модуля без менеджера KernelSU (Magisk, Android 8+) |
+| [`app/`](app/) | Приложение «VPN Tether»: свой VPN, раздача и все страницы модуля (Android 8+) |
 | [`docs/settings.md`](docs/settings.md) | Справочник: все настройки, устройство обхода DPI и DNS, файлы и логи |
 | [`docs/binaries.md`](docs/binaries.md) | Программы внутри модуля: зачем каждая, откуда, лицензии и контрольные суммы |
 | [`docs/doh-servers.md`](docs/doh-servers.md) | Каталог DoH-серверов |

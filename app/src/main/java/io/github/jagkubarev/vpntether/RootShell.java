@@ -20,8 +20,8 @@ import java.util.concurrent.TimeUnit;
  * отмечается случайной меткой в stdout (с кодом возврата) и в stderr.
  * Методы synchronized: команды строго по одной, как ksu.exec в KernelSU.
  */
-final class RootShell {
-    static final class Result {
+public final class RootShell {
+    public static final class Result {
         final int code;
         final String out, err;
         Result(int code, String out, String err) { this.code = code; this.out = out; this.err = err; }

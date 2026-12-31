@@ -1,0 +1,213 @@
+package main
+
+// Конфиг sing-box: свой tun, DNS через туннель, исходящие ядра — с меткой coreMark (мимо собственных ip rule).
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+const (
+	tunIf    = "tun77" // «tun…»: все правила модуля «мимо tun+» (обход, YouTube) действуют и на него; у Android счёт идёт с tun0
+	tunAddr4 = "172.31.77.1/30"
+	tunDNS4  = "172.31.77.2" // DNS раздачи и телефона: порт 53 ядро забирает себе (hijack-dns), какой бы адрес ни спросили
+	tunAddr6 = "fdfe:77:77::1/126"
+	tunTable = 1977
+	coreMark = 0x00400000 // пакеты ядра: биты 21–28 метки Android не использует (netd Fwmark.h, reserved)
+	dnsMark  = 0x00800000 // DNS телефона: в туннель при любой метке netd
+	coreGID  = 3988       // группа ядра: мимо AdGuard (nat) и мимо обхода; метку на rmnet стирает qcom_qos_reset
+	tunMTU   = 9000
+)
+
+// корни Mozilla из самого ядра: /etc/ssl на Android нет, а в Android 8 нет части нынешних корней
+var certStore = obj{"store": "mozilla"}
+
+func deep(o obj) obj {
+	b, _ := json.Marshal(o)
+	var c obj
+	json.Unmarshal(b, &c)
+	return c
+}
+
+func outbounds(s Server, tag, prefix, fragment string) []obj {
+	o := deep(s.Out)
+	o["tag"] = tag
+	res := []obj{o}
+	if d, _ := o["detour"].(string); d != "" {
+		o["detour"] = prefix + d
+	}
+	for _, e := range s.Extra {
+		c := deep(e)
+		t, _ := c["tag"].(string)
+		c["tag"] = prefix + t
+		if d, _ := c["detour"].(string); d != "" {
+			c["detour"] = prefix + d
+		}
+		res = append(res, c)
+	}
+	// дробление ClientHello — только у соединения, которое видит оператор (последнее звено), и только TCP
+	last := res[len(res)-1]
+	if t, ok := last["tls"].(obj); ok && last["type"] != "hysteria2" && last["type"] != "tuic" && last["type"] != "hysteria" {
+		switch fragment {
+		case "1":
+			t["record_fragment"] = true
+		case "2":
+			t["fragment"] = true
+		}
+	}
+	return res
+}
+
+func dnsServer(u, tag, detour string) obj {
+	o := obj{"tag": tag}
+	if detour != "" {
+		o["detour"] = detour
+	}
+	if !strings.Contains(u, "://") {
+		u = "udp://" + u
+	}
+	p, err := url.Parse(u)
+	if err != nil || p.Hostname() == "" {
+		p, _ = url.Parse("https://1.1.1.1/dns-query")
+	}
+	o["type"], o["server"] = p.Scheme, p.Hostname()
+	if p.Scheme == "https" && p.Path != "" && p.Path != "/dns-query" {
+		o["path"] = p.Path
+	}
+	if n, _ := strconv.Atoi(p.Port()); n > 0 {
+		o["server_port"] = n
+	}
+	if net.ParseIP(p.Hostname()) == nil {
+		o["domain_resolver"] = "boot"
+	}
+	return o
+}
+
+func logLevel(c Conf) string {
+	if c.on("LOG_VERBOSE") {
+		return "info"
+	}
+	return "error"
+}
+
+func mainConfig(s Server, c Conf, boot string, v6 bool) obj {
+	addr := []string{tunAddr4}
+	if v6 {
+		addr = append(addr, tunAddr6)
+	}
+	dnsRules := []any{}
+	rules := []any{}
+	routeExtra := obj{}
+	if c.on("MYVPN_RU") {
+		rules = append(rules, obj{"action": "sniff", "timeout": "300ms"})
+	}
+	rules = append(rules, obj{"port": 53, "action": "hijack-dns"}, obj{"ip_is_private": true, "outbound": "direct"})
+	if c.on("MYVPN_RU") {
+		ru := []string{".ru", ".su", ".xn--p1ai"}
+		dnsRules = append(dnsRules, obj{"domain_suffix": ru, "server": "boot"})
+		rules = append(rules, obj{"domain_suffix": ru, "outbound": "direct"})
+		if p := ruSet(); p != "" {
+			rules = append(rules, obj{"rule_set": "ru", "outbound": "direct"})
+			routeExtra["rule_set"] = []any{obj{"type": "local", "tag": "ru", "format": "source", "path": p}}
+		}
+	}
+	route := obj{"rules": rules, "final": "proxy", "default_mark": coreMark, "default_domain_resolver": "boot"}
+	for k, v := range routeExtra {
+		route[k] = v
+	}
+	outs := []any{}
+	for _, o := range outbounds(s, "proxy", "p-", c["MYVPN_FRAGMENT"]) {
+		outs = append(outs, o)
+	}
+	outs = append(outs, obj{"type": "direct", "tag": "direct"})
+	remote := "https://1.1.1.1/dns-query"
+	if f := strings.Fields(c["MYVPN_DNS"]); len(f) > 0 {
+		remote = f[0]
+	}
+	return obj{
+		"certificate": certStore,
+		"log":         obj{"level": logLevel(c), "timestamp": false},
+		"dns": obj{"servers": []any{dnsServer(remote, "remote", "proxy"), dnsServer(boot, "boot", "")}, "rules": dnsRules,
+			// только IPv4: у большинства серверов IPv6 нет, и приложения ждали бы его до тайм-аута
+			"final": "remote", "strategy": "ipv4_only"},
+		"inbounds":  []any{obj{"type": "tun", "tag": "tun", "interface_name": tunIf, "address": addr, "mtu": tunMTU, "auto_route": false, "stack": "mixed"}},
+		"outbounds": outs,
+		"route":     route,
+	}
+}
+
+// ruSet — сети России (warp/ru-ipv4.rules, формат iptables-restore) в наборе правил sing-box; пересобирается, когда список новее
+func ruSet() string {
+	src, dst := filepath.Join(modDir(), "warp", "ru-ipv4.rules"), filepath.Join(dataDir, "ru.json")
+	a, err := os.Stat(src)
+	if err != nil {
+		return ""
+	}
+	if b, err := os.Stat(dst); err == nil && b.ModTime().After(a.ModTime()) {
+		return dst
+	}
+	f, err := os.Open(src)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	var nets []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		for _, w := range strings.Fields(sc.Text()) {
+			if p, err := netip.ParsePrefix(w); err == nil && p.Addr().Is4() {
+				nets = append(nets, p.String())
+			}
+		}
+	}
+	if len(nets) == 0 || writeJSON(dst, obj{"version": 3, "rules": []any{obj{"ip_cidr": nets}}}) != nil {
+		return ""
+	}
+	return dst
+}
+
+func pingConfig(list []Server, c Conf, boot string, port int, secret string) obj {
+	outs := []any{obj{"type": "direct", "tag": "direct"}}
+	for i, s := range list {
+		for _, o := range outbounds(s, fmt.Sprintf("s%d", i), fmt.Sprintf("s%d-", i), c["MYVPN_FRAGMENT"]) {
+			outs = append(outs, o)
+		}
+	}
+	return obj{
+		"certificate":  certStore,
+		"log":          obj{"level": "fatal", "timestamp": false},
+		"dns":          obj{"servers": []any{dnsServer(boot, "boot", "")}, "final": "boot", "strategy": "ipv4_only"},
+		"outbounds":    outs,
+		"route":        obj{"final": "direct", "default_mark": coreMark, "default_domain_resolver": "boot"},
+		"experimental": obj{"clash_api": obj{"external_controller": fmt.Sprintf("127.0.0.1:%d", port), "secret": secret}},
+	}
+}
+
+func modDir() string {
+	if d := os.Getenv("VTVPN_MOD"); d != "" {
+		return d
+	}
+	if e, err := os.Executable(); err == nil {
+		return filepath.Dir(filepath.Dir(e))
+	}
+	return "/data/adb/modules/vpn-to-hotspot-usb"
+}
+
+// ядро лежит рядом, с тем же суффиксом архитектуры: vtvpn-arm64 -> sing-box-arm64
+func coreBin() string {
+	e, _ := os.Executable()
+	n := filepath.Base(e)
+	suf := ""
+	if i := strings.LastIndexByte(n, '-'); i >= 0 {
+		suf = n[i:]
+	}
+	return filepath.Join(filepath.Dir(e), "sing-box"+suf)
+}

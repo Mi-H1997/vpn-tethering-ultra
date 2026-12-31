@@ -1,5 +1,5 @@
 vttgws — свой код VPN Tethering Ultra (GPL-3.0, см. LICENSE модуля), без внешних зависимостей: Telegram через фронтенд (run, probe) и ретранслятор раздачи (relay).
 Протокол (obfuscated2, WebSocket /apiws на kwsN.web.telegram.org) — по tg-ws-proxy (Flowseal, MIT).
 Исходник и сборка — в репозитории: tools/vttgws/, tools/vttgws/build.sh (Go 1.26+, статически).
-sha256 vttgws-arm64 6d61de0fae1f173330474ffd52dcc38b66d6d3924e616d6e04eea9e7a6dc68af
-sha256 vttgws-arm 2dcacb28c23a7da5329920a524ae5f3bea66f4102152b5e450e2d2da48a92471
+sha256 vttgws-arm64 4f907aa26c1e7c5f15ede15b9855407ac6879e3212ef40c5e161d5bf9435738e
+sha256 vttgws-arm 979cc5614b6fb2464d0585001c5adda2ed14c83de8138e5b5838b31aaf3473b7

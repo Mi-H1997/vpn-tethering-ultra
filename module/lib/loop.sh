@@ -4,6 +4,17 @@
 # Часть демона service.sh: подключается из него через ".", сам не запускается.
 # Настройки (USER CONFIG) и общие переменные — в service.sh.
 
+# Адреса телефона у оператора — для пометки «телефон/раздача» в автосписке (webctl zauto-info) и чтобы убрать их из логов
+# на отправку. Раньше их брали из строк «Network change» журнала, а он теперь пишет только сбои
+PHONE_IP_FILE=/data/adb/vpn_tether_zapret_auto.who
+phone_ip_note() {
+    local a
+    for a in "$@"; do
+        [ -n "$a" ] || continue
+        grep -qxF "p $a" "$PHONE_IP_FILE" 2>/dev/null || echo "p $a" >> "$PHONE_IP_FILE"
+    done
+}
+
 handle_change() {
     local now=$(date +%s)
     local ack_token=""
@@ -30,7 +41,8 @@ handle_change() {
     LAST_HANDLE_TS=$now
     IP_RULE_CACHE=$($ip rule show 2>/dev/null)
 
-    if [ "$LAST_VPN_ACTIVE" = "false" ] || ! $ip link show "$TUN_NAME" >/dev/null 2>&1; then
+    # свой VPN включили при работающем VPN-приложении — туннель раздачи теперь он (и обратно: выключили — ссылки нет)
+    if [ "$LAST_VPN_ACTIVE" = "false" ] || { ! myvpn_is_tun && myvpn_on; } || ! $ip link show "$TUN_NAME" >/dev/null 2>&1; then
         local new_tun=$(detect_tun_name)
         [ "$new_tun" != "$TUN_NAME" ] && { log "TUN: $TUN_NAME → $new_tun"; TUN_NAME="$new_tun"; ORIGINAL_TUN_MTU=""; }
     fi
@@ -72,6 +84,7 @@ handle_change() {
         fi
     fi
 
+    $net_diff && phone_ip_note "$LAST_WAN_IP" "$current_wan_ip"
     if $net_diff && { [ "$VPN_TETHER_MODE" = "on" ] || [ "$VPN_TETHER_MODE" = "blocked" ]; }; then
         # VPN-режим от WAN не зависит: маршрут — в таблицу tun, NAT — в tun.
         # Раньше тут был flush conntrack (обрыв всех соединений клиентов) +
@@ -177,7 +190,7 @@ handle_change() {
         if [ $WATCHDOG_TICK -ge 1 ]; then
             WATCHDOG_TICK=0
             verify_active_rules || {
-                log "WATCHDOG: пересобираю правила VPN"
+                log "WARNING: WATCHDOG: пересобираю правила VPN"
                 guard_apply hard $tether_ifaces
                 FORCE_UPDATE=1
             }
@@ -185,7 +198,7 @@ handle_change() {
     elif [ "$FORCE_UPDATE" -eq 0 ] && [ "$VPN_TETHER_MODE" = "blocked" ] && [ "$KILL_SWITCH" = "1" ]; then
         # В blocked вся защита — это guard; netd мог перетряхнуть FORWARD
         $iptables -C FORWARD -j "$CHAIN_GUARD" 2>/dev/null || {
-            log "WATCHDOG: guard в blocked пропал, ставлю заново"
+            log "WARNING: WATCHDOG: guard в blocked пропал, ставлю заново"
             guard_apply hard $tether_ifaces
         }
         guard_v6_check
@@ -239,6 +252,7 @@ CONF_GRP_WARP="WARP_ENABLE WARP_CONF WARP_I1 WARP_ENGINE WARP_COUNTRY"
 # имя и HTTP/2 MASQUE — в подписи WARP только при WARP_ENGINE=masque (reload_config): AmneziaWG они не касаются
 CONF_GRP_OPERA="OPERA_ENABLE OPERA_DOMAINS OPERA_TELEGRAM OPERA_GOOGLE OPERA_APPS OPERA_PHONE OPERA_TETHER OPERA_ALL_PHONE OPERA_ALL_TETHER OPERA_ALL_RU WARP_ALL_EXCL"
 CONF_GRP_WARPR="WARP_GOOGLE WARP_TELEGRAM WARP_APPS WARP_DOMAINS WARP_PHONE WARP_TETHER WARP_ALL_PHONE WARP_ALL_TETHER WARP_ALL_RU WARP_ALL_EXCL"
+CONF_GRP_MYVPN="MYVPN_ENABLE MYVPN_PHONE MYVPN_APPS_MODE MYVPN_APPS MYVPN_RU MYVPN_DNS MYVPN_FRAGMENT LOG_VERBOSE"
 CONF_GRP_ZAPRET="DNS_VIA_ZAPRET ZAPRET_ENABLE ZAPRET2_STRATEGY ZAPRET2_ARGS ZAPRET2_FAKE_SNI ZAPRET_MODE ZAPRET_PHONE ZAPRET_EXCL_APPS ZAPRET_QUIC_BLOCK ZAPRET_QUIC_FAKE ZAPRET_PER_NET YT_GGC_BLOCK YT_DEAD_FAILFAST YT_WSSIZE_RAMP YT_RAMP_REQ"
 _conf_grp_sig() {   # $1 = имя переменной-результата, дальше ключи
     local _v="$1" _k _o=""; shift
@@ -248,7 +262,8 @@ _conf_grp_sig() {   # $1 = имя переменной-результата, д�
 RELOAD_NEED_REBUILD=1
 
 reload_config() {
-    local old_ks="$KILL_SWITCH" s_dns0 s_ks0 s_quic0 s_zap0 s_dns1 s_ks1 s_quic1 s_zap1 s_st0 s_st1 s_wp0 s_wp1 s_op0 s_op1 s_wr0 s_wr1 what=""
+    local old_ks="$KILL_SWITCH" s_dns0 s_ks0 s_quic0 s_zap0 s_dns1 s_ks1 s_quic1 s_zap1 s_st0 s_st1 s_wp0 s_wp1 s_op0 s_op1 s_wr0 s_wr1 s_my0 s_my1 what=""
+    _conf_grp_sig s_my0 $CONF_GRP_MYVPN
     _conf_grp_sig s_dns0 $CONF_GRP_DNS
     _conf_grp_sig s_ks0 $CONF_GRP_KS
     _conf_grp_sig s_quic0 $CONF_GRP_QUIC
@@ -278,6 +293,11 @@ reload_config() {
     _conf_grp_sig s_zap1 $CONF_GRP_ZAPRET
     [ "$DNS_VIA_ZAPRET" = 1 ] && s_zap1="$s_zap1|$(zapret_doh_targets | tr ',|' '\n\n' | sort | tr '\n' ' ')"
     _conf_grp_sig s_st1 $CONF_GRP_STEALTH
+    # «Применить» с прежними настройками работающий VPN не рвёт
+    _conf_grp_sig s_my1 $CONF_GRP_MYVPN
+    if [ -n "$MYVPN_BIN" ] && [ "$s_my0" != "$s_my1" ]; then
+        if [ "$MYVPN_ENABLE" = 1 ] && myvpn_alive; then "$MYVPN_BIN" reload </dev/null >/dev/null 2>&1; else myvpn_sync; fi
+    fi
     _conf_grp_sig s_op1 $CONF_GRP_OPERA
     # прокси не трогаем: выключение и новые правила — в opera_reconcile
     # прошлые адреса — тоже: иначе убранный сайт шёл бы через Firefox VPN ещё 10 минут
@@ -298,6 +318,7 @@ reload_config() {
     [ "$s_zap0" != "$s_zap1" ] && what="$what zapret"
     [ "$s_st0" != "$s_st1" ] && what="$what скрытие-раздачи"
     [ "$s_wp0" != "$s_wp1" ] && what="$what WARP"
+    [ "$s_my0" != "$s_my1" ] && what="$what свой-VPN"
     [ "$s_wr0" != "$s_wr1" ] && what="$what что-идёт-в-WARP"
     [ "$s_wc0" != "$WARP_CHAIN" ] && what="$what свой-сервер-после-WARP"
     [ "$s_wcs0" != "$WARP_CHAIN_SKIP|$WARP_CHAIN_SKIP_TG" ] && what="$what мимо-своего-сервера"
@@ -483,7 +504,7 @@ vpn_early() {
         read -r i < "$d/ifindex"
         case " $VPN_EARLY_IDX " in *" $i "*) continue ;; esac
         # строки netd ещё нет — туннель только поднимается, посмотрим на следующем шаге
-        grep -q " $t\$" /data/misc/net/rt_tables 2>/dev/null || continue
+        [ "$t" = "$MYVPN_TUN" ] || grep -q " $t\$" /data/misc/net/rt_tables 2>/dev/null || continue
         $ip addr show "$t" 2>/dev/null | grep -q "inet " || continue
         VPN_EARLY_IDX="$VPN_EARLY_IDX $i"
         log "VPN поднялся посреди круга ($t) — закрываю раздачу до его правил"
@@ -529,7 +550,7 @@ monitor_loop() {
         phone_dns_reconcile
         # WebUI: сбросить кэш DNS (webctl dnsflush ждёт, пока файл исчезнет)
         if [ -f "$DNS_FLUSH_FILE" ]; then
-            dnsproxy_flush "кнопка в WebUI" || log "DNS: сброс кэша — dnsproxy сейчас не запущен"
+            dnsproxy_flush "кнопка в WebUI" || log "WARNING: DNS: сброс кэша — dnsproxy сейчас не запущен"
             rm -f "$DNS_FLUSH_FILE"
         fi
         dns_health
@@ -538,6 +559,7 @@ monitor_loop() {
         dns_geo_map_check
         vpn_early && continue
         [ $((_loop_count % 15)) -eq 9 ] && dns_geo_auto_check
+        [ $((_loop_count % 15)) -eq 5 ] && myvpn_watch
         [ $((_loop_count % 15)) -eq 0 ] && quic_block_apply
         [ $((_loop_count % 15)) -eq 7 ] && meta_eu_watchdog
         [ $((_loop_count % 15)) -eq 3 ] && stealth_reconcile

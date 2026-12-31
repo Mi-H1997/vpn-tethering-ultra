@@ -41,6 +41,13 @@ import (
 	"time"
 )
 
+// по строке на соединение — только с подробным журналом (LOG_VERBOSE → VT_VERBOSE=1); SESS нужны модулю всегда
+func verbosef(f string, a ...any) {
+	if os.Getenv("VT_VERBOSE") == "1" {
+		log.Printf(f, a...)
+	}
+}
+
 var (
 	tagAbridged     = []byte{0xef, 0xef, 0xef, 0xef}
 	tagIntermediate = []byte{0xee, 0xee, 0xee, 0xee}
@@ -379,7 +386,7 @@ func handle(c *net.TCPConn) {
 		return
 	}
 	if verbose {
-		log.Printf("CONN %v -> %v DC%d%s", c.RemoteAddr(), dst, dc, map[bool]string{true: " media"}[media])
+		verbosef("CONN %v -> %v DC%d%s", c.RemoteAddr(), dst, dc, map[bool]string{true: " media"}[media])
 	}
 	_ = c.SetKeepAlive(true)
 	_ = c.SetKeepAlivePeriod(30 * time.Second)

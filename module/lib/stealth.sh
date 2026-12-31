@@ -198,7 +198,7 @@ ttlfix_reconcile() {
         # не запускается (битый Lua и т. п.) — не чаще раза в 5 мин, а не на каждом такте (ревью 03.12)
         now=$(date +%s)
         [ "$now" -ge "$TTLFIX_RETRY_TS" ] || return 0
-        log "WATCHDOG: скрытие раздачи: nfqws2 для TTL пропал, запускаю заново"
+        log "WARNING: WATCHDOG: скрытие раздачи: nfqws2 для TTL пропал, запускаю заново"
         ttlfix_start || { TTLFIX_RETRY_TS=$((now + 300)); return 0; }
         TTLFIX_RETRY_TS=0
     fi
@@ -213,7 +213,7 @@ ttlfix_reconcile() {
         fi
         ttlfix_hooks
     elif ! ttlfix_hooks_ok; then
-        log "WATCHDOG: скрытие раздачи: хук TTL пропал или не последний, ставлю заново"; ttlfix_hooks
+        log "WARNING: WATCHDOG: скрытие раздачи: хук TTL пропал или не последний, ставлю заново"; ttlfix_hooks
     fi
     $iptables -t raw -C PREROUTING -i rmnet+ -m ttl --ttl-lt 2 -j "$CHAIN_TTLIN" 2>/dev/null || ttlfix_in_hooks
 }
@@ -313,7 +313,7 @@ stealth_off() {
 stealth_reconcile() {
     local n
     [ "$STEALTH_STATE" = "on" ] || return 0
-    $iptables -C FORWARD -o rmnet+ -j "$CHAIN_TTL" 2>/dev/null || { log "WATCHDOG: скрытие раздачи: хук пропал, ставлю заново"; stealth_rules_on; }
+    $iptables -C FORWARD -o rmnet+ -j "$CHAIN_TTL" 2>/dev/null || { log "WARNING: WATCHDOG: скрытие раздачи: хук пропал, ставлю заново"; stealth_rules_on; }
     stealth_hook_ok || stealth_hook_top
     ttlfix_reconcile
     # модули стартуют параллельно с нами — чужие ищем ещё и раз в ~5 мин

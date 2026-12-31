@@ -1,0 +1,4 @@
+sing-box v1.14.13 — https://github.com/SagerNet/sing-box, коммит e154af25aba0511eb2d8efd89178c5e2ed619007 (GPL-3.0, см. sing-box.LICENSE)
+Ядро своего VPN. Собрано из исходников без правок: tools/sing-box/build.sh (Go 1.27, статически, метки with_gvisor with_quic with_utls with_clash_api).
+sha256 sing-box-arm64 ec0fdd29a60ffb05d729cc9ee68db8ac6d9c874fabb4ecc24d6e685537cc8f1f
+sha256 sing-box-arm 11c2a878a75fb43a6773d3f1b8251a96038edfeb9965a43accf2318b8fe5c12b

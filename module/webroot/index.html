@@ -1619,6 +1619,11 @@ details.sect > summary:active { background: var(--input); }
     <summary>Журнал автопроверки и подбора</summary>
     <pre class="log" id="zev" style="max-height:200px;border:1px solid var(--line);border-radius:10px;margin-top:8px"></pre>
   </details>
+  <div class="row">
+    <div class="txt"><div class="t">Подробный журнал</div>
+      <div class="s">Записывать всё, что делает модуль, а не только предупреждения и ошибки. Нужен для разбора неполадок: включите, повторите сбой и отправьте журналы.</div></div>
+    <label class="sw"><input type="checkbox" data-key="LOG_VERBOSE"><span></span></label>
+  </div>
   <details id="logBox">
     <summary>Журнал модуля</summary>
     <div class="row btn-row fill" style="border-top:0;padding-top:0">
@@ -2185,7 +2190,7 @@ const KEYS = ['VT_PAUSE','DNSPROXY_ENABLE','DNS_DIRECT','DNS_VPN','DNS_PHONE','D
   'STATUS_IN_DESCRIPTION','QUIC_BLOCK_APPS','QUIC_BLOCK_YT','QUIC_YT_FAKE','ZAPRET_ENABLE','ZAPRET2_STRATEGY','ZAPRET2_ARGS','ZAPRET2_FAKE_SNI','ZAPRET_MODE','ZAPRET_PHONE','ZAPRET_QUIC_BLOCK','ZAPRET_QUIC_FAKE','ZAPRET_EXCL_APPS',
   'ZAPRET_PER_NET','DNS_META_EU','DNS_META_ECS','DNS_META_UPSTREAMS','DNS_VIA_ZAPRET','YT_GGC_BLOCK','YT_DEAD_FAILFAST','YT_WSSIZE_RAMP','YT_RAMP_REQ','YT_RAMP_HOURS','YT_RACE','YT_QRACE','YT_RACE_TETHER','META_SWAP','YT_RETRY_MAX','ZAPRET_WATCHDOG','ZAPRET_AUTOPICK','ZAPRET_WATCHDOG_MIN',
   'TETHER_STEALTH','TETHER_TTL_STRICT','TETHER_TTL_FIX','ZAPRET_ALT','ZAPRET_ALT_MIN','ZAPRET_AUTO_FAIL',
-  'WARP_ENABLE','WARP_SPEED_HIST','WARP_CONF','WARP_I1','WARP_ENGINE','WARP_COUNTRY','WARP_MASQUE_SNI','WARP_MASQUE_PORT','WARP_MASQUE_H2','WARP_CHAIN','WARP_VIA_FX','WARP_CHAIN_SKIP','WARP_CHAIN_SKIP_TG','WARP_STRICT','WARP_STICK','WARP_GOOGLE','WARP_TELEGRAM','WARP_APPS','WARP_DOMAINS','WARP_PHONE','WARP_TETHER','WARP_ALL_PHONE','WARP_ALL_TETHER','WARP_ALL_RU','WARP_UP_MBIT','WARP_UP_CHAIN_MBIT','WARP_TCPDEAD','WARP_WL','WARP_ALL_EXCL','OPERA_ALL_PHONE','OPERA_ALL_TETHER','OPERA_ALL_RU','OPERA_ENABLE','OPERA_FX_COUNTRY','OPERA_FX_QUIC','OPERA_DOMAINS','OPERA_TELEGRAM','OPERA_GOOGLE','OPERA_APPS','OPERA_PHONE','OPERA_TETHER','TG_WS','TG_WS_FRONT','TETHER_RELAY'];   // = CONF_KEYS в service.sh
+  'WARP_ENABLE','WARP_SPEED_HIST','WARP_CONF','WARP_I1','WARP_ENGINE','WARP_COUNTRY','WARP_MASQUE_SNI','WARP_MASQUE_PORT','WARP_MASQUE_H2','WARP_CHAIN','WARP_VIA_FX','WARP_CHAIN_SKIP','WARP_CHAIN_SKIP_TG','WARP_STRICT','WARP_STICK','WARP_GOOGLE','WARP_TELEGRAM','WARP_APPS','WARP_DOMAINS','WARP_PHONE','WARP_TETHER','WARP_ALL_PHONE','WARP_ALL_TETHER','WARP_ALL_RU','WARP_UP_MBIT','WARP_UP_CHAIN_MBIT','WARP_TCPDEAD','WARP_WL','WARP_ALL_EXCL','OPERA_ALL_PHONE','OPERA_ALL_TETHER','OPERA_ALL_RU','OPERA_ENABLE','LOG_VERBOSE','OPERA_FX_COUNTRY','OPERA_FX_QUIC','OPERA_DOMAINS','OPERA_TELEGRAM','OPERA_GOOGLE','OPERA_APPS','OPERA_PHONE','OPERA_TETHER','TG_WS','TG_WS_FRONT','TETHER_RELAY'];   // = CONF_KEYS в service.sh
 // интервал в минутах человеческим языком: 15 -> «15 минут», 180 -> «3 часа»
 function fmtMin(v, def) {
   const m = +v || def;
@@ -3485,7 +3490,7 @@ function fxNoWeb() {
   if (v >= 2) { toast('Вход — в приложении VPN Tether: откройте модуль в нём'); return; }
   if (confirm((v ? 'Обновите приложение VPN Tether: вход в аккаунт Mozilla есть с версии 1.1.0.'
     : 'Здесь страница входа Mozilla не откроется: нужно приложение VPN Tether 1.1.0 или новее. Установите его, дайте ему root и войдите там.') +
-    ' Открыть страницу загрузки? Нужен файл VPN_Tether_….apk.')) openLink('https://github.com/JagKubarev/vpn-tethering-ultra/releases/latest');
+    ' Открыть страницу загрузки? Нужен файл VPN_Tether_….apk.')) openLink('https://github.com/Mi-H1997/vpn-tethering-ultra/releases/latest');
 }
 // флажок в списках стран: две буквы кода -> знаки флага; в подписях (optText) — название без него
 $$('select[data-key="WARP_COUNTRY"] option, select[data-key="OPERA_FX_COUNTRY"] option').forEach((o) => {
@@ -4838,7 +4843,7 @@ async function loadLinks() {
 let UPD_URL = '', UPD_ZIP = '', UPD_VER = '';
 // ответ webctl update: плашка на Главной и строка в «Сервисе»; 1 — есть новая
 function applyUpdate(out) {
-  const m = /^new (v[0-9.]+) (https:\/\/github\.com\/\S+)$/m.exec(out || '');
+  const m = /^new (v[0-9][0-9a-z.-]*) (https:\/\/github\.com\/\S+)$/m.exec(out || '');
   const z = /^zip (https:\/\/github\.com\/\S+\.zip)$/m.exec(out || '');
   UPD_URL = m ? m[2] : ''; UPD_ZIP = z ? z[1] : ''; UPD_VER = m ? m[1] : '';
   if (m) $('#updTitle').textContent = 'Вышла новая версия ' + m[1];

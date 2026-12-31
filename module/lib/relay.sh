@@ -72,7 +72,7 @@ relay_up() {   # подпись причина
     [ -n "$mark" ] || { log "WARNING: ретранслятор раздачи: нет метки сети VPN в правилах netd — не включаю"; return 1; }
     relay_rules_off
     for i in $(relay_pids); do kill "$i" 2>/dev/null; done
-    setsid "$TGWS_BIN" relay -listen 0.0.0.0:"$RELAY_PORT" -dev "$TUN_NAME" -mark "$mark" </dev/null >> "$RELAY_LOG" 2>&1 &
+    VT_VERBOSE=$LOG_VERBOSE setsid "$TGWS_BIN" relay -listen 0.0.0.0:"$RELAY_PORT" -dev "$TUN_NAME" -mark "$mark" </dev/null >> "$RELAY_LOG" 2>&1 &
     f="/data/local/tmp/vpn_tether_relay.rules"
     {
         echo "*nat"
@@ -118,7 +118,8 @@ relay_up() {   # подпись причина
 # из цикла (после dns_vpn_guard): раздача через VPN — счётчики, при «режет» — ретранслятор
 tether_relay_guard() {
     local sig cnt req rep now i
-    if [ "$DNS_STATE_MODE" != vpn ] || [ -z "$DNS_STATE_IFACES" ] || [ -z "$TGWS_BIN" ] || [ "$TETHER_RELAY" = 0 ] || ! vpn_up_now; then
+    if [ "$DNS_STATE_MODE" != vpn ] || [ -z "$DNS_STATE_IFACES" ] || [ -z "$TGWS_BIN" ] || [ "$TETHER_RELAY" = 0 ] || myvpn_is_tun || ! vpn_up_now; then
+        # своему VPN ретранслятор не нужен: раздачу от приложений телефона он не отличает
         { [ -n "$RELAY_ON" ] || [ -n "$RELAY_CNT_SIG" ]; } && relay_down
         return 0
     fi

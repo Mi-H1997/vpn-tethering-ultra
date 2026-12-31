@@ -149,7 +149,7 @@ public class LoginActivity extends Activity {
             @Override public void onReceivedHttpError(WebView v, WebResourceRequest req, WebResourceResponse r) {
                 if (!req.isForMainFrame()) return;
                 code = r.getStatusCode();
-                Log.w(MainActivity.TAG, "вход: страница — HTTP " + code);
+                Log.w(WebUiActivity.TAG, "вход: страница — HTTP " + code);
                 // 429 — слишком много запросов с адреса. Прочие 4xx с телом не трогаем: это может быть проверка, которую страница пройдёт сама
                 if (code >= 500 || code == 429) fail("HTTP " + code);
             }
@@ -251,13 +251,13 @@ public class LoginActivity extends Activity {
         /** Только в logcat: чем именно ответили на запрос доступа (0 — сеть); обрыв от закрытия окна не в счёт. */
         @JavascriptInterface
         public void refused(String n, int http, int errno) {
-            if (nonce.equals(n)) runOnUiThread(() -> { if (!leaving) Log.w(MainActivity.TAG, "вход: доступ странице не выдан, HTTP " + http + ", errno " + errno); });
+            if (nonce.equals(n)) runOnUiThread(() -> { if (!leaving) Log.w(WebUiActivity.TAG, "вход: доступ странице не выдан, HTTP " + http + ", errno " + errno); });
         }
 
         /** Только в logcat: какой запрос страницы не прошёл — путь без адреса почты и кода. */
         @JavascriptInterface
         public void failed(String n, String path, int http, int errno) {
-            if (nonce.equals(n) && path.matches("[A-Za-z_/]{1,60}")) Log.w(MainActivity.TAG, "вход: " + path + " — HTTP " + http + ", errno " + errno);
+            if (nonce.equals(n) && path.matches("[A-Za-z_/]{1,60}")) Log.w(WebUiActivity.TAG, "вход: " + path + " — HTTP " + http + ", errno " + errno);
         }
 
         /** Код из письма или 2FA введён — Mozilla выдала доступ к VPN, сессия подтверждена. */

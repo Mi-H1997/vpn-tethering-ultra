@@ -1,7 +1,7 @@
 id=vpn-to-hotspot-usb
 name=VPN Tether
-version=v3.31.0-fork3
-versionCode=33103
+version=v3.31.0-fork4
+versionCode=33104
 author=Kubarev
 description=Раздача Wi-Fi/USB через VPN или напрямую: защита от утечек, зашифрованный DNS (DoH), обход блокировок. Action — переключить VPN/напрямую.
 updateJson=https://raw.githubusercontent.com/Mi-H1997/vpn-tethering-ultra/main/update.json

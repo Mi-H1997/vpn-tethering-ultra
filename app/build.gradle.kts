@@ -1,9 +1,15 @@
-// WebUI модуля VPN Tethering Ultra отдельным приложением (KernelSU / Magisk / APatch).
-// Без библиотек: только Android SDK. Сборка: gradle assembleRelease (Gradle 8.7, JDK 17+).
+// Приложение модуля VPN Tethering Ultra (KernelSU / Magisk / APatch): Kotlin, Jetpack Compose, CameraX и ZXing для QR.
+// Сборка: gradle assembleRelease (Gradle 9.9.1, JDK 17+, Android SDK 37).
 import java.util.Properties
 
+buildscript {
+    // AGP 9 собирает Kotlin сам; версия — под плагин Compose
+    dependencies { classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21") }
+}
+
 plugins {
-    id("com.android.application") version "8.5.2"
+    id("com.android.application") version "9.3.2"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
 }
 
 // Подпись release: keystore.properties рядом (локально) или переменные окружения (Actions).
@@ -30,14 +36,14 @@ if (keyConfigured && !hasKey && releaseRequested)
 
 android {
     namespace = "io.github.jagkubarev.vpntether"
-    compileSdk = 34
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "io.github.jagkubarev.vpntether"
         minSdk = 26          // Android 8.0 (MT6580 — 8.1)
-        targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        targetSdk = 35   // 36 требует своих отступов и «Назад» в окнах WebUI и входа
+        versionCode = 200
+        versionName = "2.0.0"
     }
 
     signingConfigs {
@@ -65,10 +71,35 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    androidResources { localeFilters += "ru" }   // строки библиотек на прочих языках не нужны
+    dependenciesInfo { includeInApk = false; includeInBundle = false }
+    packaging {
+        resources.excludes += setOf("/META-INF/*.version", "/META-INF/**/LICENSE.txt", "kotlin/**", "DebugProbesKt.bin", "/META-INF/*.kotlin_module")
+    }
+
     lint {
         abortOnError = false
         checkReleaseBuilds = false
     }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended:1.7.8")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
+    implementation("androidx.camera:camera-camera2:1.6.2")
+    implementation("androidx.camera:camera-lifecycle:1.6.2")
+    implementation("androidx.camera:camera-view:1.6.2")
+    implementation("com.google.zxing:core:3.5.4")
 }
 
 base.archivesName.set("VPN_Tether")

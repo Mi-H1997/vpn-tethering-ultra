@@ -310,7 +310,7 @@ meta_eu_watchdog() {
     [ "$DNSPROXY_META_ON" = "1" ] || return 0
     dnsproxy_alive || return 0
     [ -n "$(dnsproxy_pids "$META_EU_PORT")" ] && return 0
-    log "WATCHDOG: dnsproxy для Meta (ECS) умер, перезапускаю"
+    log "WARNING: WATCHDOG: dnsproxy для Meta (ECS) умер, перезапускаю"
     meta_eu_start && log "dnsproxy для Meta (ECS) снова поднят"
 }
 
@@ -804,12 +804,12 @@ dns_watchdog() {
     esac
     dnsproxy_alive && return 0
 
-    log "WATCHDOG: dnsproxy умер, перезапускаю"
+    log "WARNING: WATCHDOG: dnsproxy умер, перезапускаю"
     saved_sig="$DNSPROXY_SIG"
     DNSPROXY_SIG=""
     dnsproxy_start "${saved_sig%%"|"*}" ${saved_sig#*"|"} && return 0
 
-    log "WATCHDOG: dnsproxy не поднялся, DNS клиентов -> DNAT (повтор раз в ~минуту)"
+    log "WARNING: WATCHDOG: dnsproxy не поднялся, DNS клиентов -> DNAT (повтор раз в ~минуту)"
     if [ "$DNS_STATE_MODE" = "direct" ]; then
         # DNS раздачи (оператор), как dns_degrade, — не DNAT на 1.1.1.1
         cleanup_dns_redirect
@@ -998,7 +998,7 @@ dns_geo_block_on() {
     [ "$DNS_GEO_BLOCK_SAID" = 1 ] && return 0
     DNS_GEO_BLOCK_SAID=1
     if [ "$DNS_GEO_BLOCK" = 1 ]; then
-        log "DNS: гео-имена ($n) оператору не отдаю — пока DoH не оживёт, сервисам гео-списка «нет адреса» (DNS_GEO_STRICT)"
+        log "WARNING: DNS: гео-имена ($n) оператору не отдаю — пока DoH не оживёт, сервисам гео-списка «нет адреса» (DNS_GEO_STRICT)"
     else
         log "WARNING: DNS: не поставил отбой гео-имён (нет string в ядре?) — пока DNS обычный, гео-имена идут оператору"
     fi
@@ -1233,7 +1233,7 @@ dns_wifi_hold() {   # причина
                         [ "$DNS_WIFI_TS" != 0 ] || DNS_WIFI_TS=$now
                         DNS_NONET=1; DNS_NONET_TS=$now
                         if [ "$DNS_WIFI_BAD" != 1 ]; then
-                            log "Слабый Wi-Fi: до роутера $gw теряется ${loss}% пакетов, пинг ${rtt:-?} мс — DoH молчит из-за этого ($1), DNS не трогаю"
+                            log "WARNING: Слабый Wi-Fi: до роутера $gw теряется ${loss}% пакетов, пинг ${rtt:-?} мс — DoH молчит из-за этого ($1), DNS не трогаю"
                             DNS_WIFI_BAD=1; phone_status_refresh
                         fi
                         return 0
@@ -1639,13 +1639,13 @@ dns_geo_auto_check() {
           m=$(echo "$u" | head -n 1)
           case "$m" in
               OK*) m=${m#OK }; log "DNS: гео-список с сайта zapret.moe проверен: к списку модуля добавлено имён ${m%%"|"*}" ;;
-              *)   log "DNS: гео-список с сайта не взят (${m#ERR }) — остаётся прежний, повтор через 6 ч" ;;
+              *)   log "WARNING: DNS: гео-список с сайта не взят (${m#ERR }) — остаётся прежний, повтор через 6 ч" ;;
           esac
       fi
       m=$(echo "$u" | tail -n 1)
       case "$m" in
           OK*) m=${m#OK }; log "DNS: раскладка по гео-DoH: прокси есть для ${m%%"|"*} сервисов из ${m#*"|"}" ;;
-          *)   log "DNS: раскладка по гео-DoH не собрана (${m#ERR }) — остаётся прежняя" ;;
+          *)   log "WARNING: DNS: раскладка по гео-DoH не собрана (${m#ERR }) — остаётся прежняя" ;;
       esac ) >/dev/null 2>&1 &
 }
 # Из цикла: гео-DoH отвечает? Раз в DNS_GEO_CHECK, только при запросах DNS (батарея, как dns_health) и

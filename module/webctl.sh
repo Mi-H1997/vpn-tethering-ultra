@@ -10,6 +10,8 @@
 #   webctl.sh unset КЛЮЧ       вернуть к умолчанию (строка комментируется)
 #   webctl.sh conf-export      настройки и свой список сайтов одним файлом в «Загрузки»
 #   webctl.sh conf-check B64   импорт: проверить строки КЛЮЧ=значение -> OK|BAD|UNK КЛЮЧ
+#   webctl.sh vpn КОМАНДА …    свой VPN (bin/vtvpn, ответ — JSON): up [ID] | down | status | list | add B64 | select ID | rm ID |
+#                              rm-sub ID | rename ID B64 | share ID | ping [ID|sub:ID] | sub-update [ID] | version; vpn log [N]
 #   webctl.sh apply            демону: перечитать настройки -> токен
 #   webctl.sh toggle           VPN <-> напрямую -> токен
 #   webctl.sh ack              последний подтверждённый токен
@@ -94,6 +96,29 @@ doh_ip() {   # имя таймаут
         [ -n "$r" ] && { echo "$r"; return 0; }
     done
     return 1
+}
+
+# KEY VALUE в vpn_tether.conf, значение уже проверено
+conf_put() {
+    [ -f "$CONF" ] || { : > "$CONF"; chmod 600 "$CONF"; }
+    # Первая строка с этим ключом (рабочая или закомментированная
+    # подсказка) становится КЛЮЧ=значение, остальные рабочие —
+    # комментируются. Значение идёт через ENVIRON: awk его не разбирает.
+    K="$1" V="$2" awk '
+        BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"]; done = 0 }
+        {
+            line = $0; t = line; sub(/\r$/, "", t)
+            s = t; sub(/^[ \t]*/, "", s)
+            c = s; sub(/^#[ \t]*/, "", c)
+            if (index(c, k "=") == 1 || index(c, k " =") == 1) {
+                if (!done) { print k "=" v; done = 1; next }
+                if (s !~ /^#/) { print "#" t; next }
+            }
+            print line
+        }
+        END { if (!done) print k "=" v }' "$CONF" > "$CONF.tmp" && \
+        cat "$CONF.tmp" > "$CONF"
+    rm -f "$CONF.tmp"
 }
 
 daemon_pid() {
@@ -229,25 +254,7 @@ case "$1" in
             2) echo "ERR неизвестный ключ"; exit 1 ;;
             *) echo "ERR недопустимое значение"; exit 1 ;;
         esac
-        [ -f "$CONF" ] || { : > "$CONF"; chmod 600 "$CONF"; }
-        # Первая строка с этим ключом (рабочая или закомментированная
-        # подсказка) становится КЛЮЧ=значение, остальные рабочие —
-        # комментируются. Значение идёт через ENVIRON: awk его не разбирает.
-        K="$key" V="$val" awk '
-            BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"]; done = 0 }
-            {
-                line = $0; t = line; sub(/\r$/, "", t)
-                s = t; sub(/^[ \t]*/, "", s)
-                c = s; sub(/^#[ \t]*/, "", c)
-                if (index(c, k "=") == 1 || index(c, k " =") == 1) {
-                    if (!done) { print k "=" v; done = 1; next }
-                    if (s !~ /^#/) { print "#" t; next }
-                }
-                print line
-            }
-            END { if (!done) print k "=" v }' "$CONF" > "$CONF.tmp" && \
-            cat "$CONF.tmp" > "$CONF"
-        rm -f "$CONF.tmp"
+        conf_put "$key" "$val"
         echo "OK"
         ;;
 
@@ -296,6 +303,23 @@ case "$1" in
             }' "$CONF" > "$CONF.tmp" && cat "$CONF.tmp" > "$CONF"
         rm -f "$CONF.tmp"
         echo "OK"
+        ;;
+
+    vpn)        # свой VPN: включение запоминаем в настройке — демон поднимет его после перезагрузки (lib/myvpn.sh)
+        shift
+        V=""
+        case "$(uname -m)" in aarch64|arm64) a="arm64" ;; armv*|arm) a="arm" ;; *) a="arm64 arm" ;; esac
+        for c in $a; do [ -x "$MODDIR/bin/vtvpn-$c" ] && [ -x "$MODDIR/bin/sing-box-$c" ] && { V="$MODDIR/bin/vtvpn-$c"; break; }; done
+        [ -n "$V" ] || { echo '{"ok":false,"err":"в этой сборке модуля нет ядра VPN"}'; exit 1; }
+        case "$1" in
+            up)     conf_put MYVPN_ENABLE 1
+                    "$V" "$@" || { conf_put MYVPN_ENABLE 0; exit 1; } ;;
+            down)   conf_put MYVPN_ENABLE 0; exec "$V" "$@" ;;
+            log)    n="${2:-200}"; case "$n" in ''|*[!0-9]*) n=200 ;; esac
+                    tail -n "$n" /data/local/tmp/vpn_tether_vpn.log 2>/dev/null ;;
+            run|sync|'') echo '{"ok":false,"err":"нет такой команды"}'; exit 2 ;;
+            *)      exec "$V" "$@" ;;
+        esac
         ;;
 
     apply)
@@ -355,6 +379,9 @@ case "$1" in
                 case "$e" in ''|162.159.*|188.114.*|*cloudflareclient.com|2606:4700:*) continue ;; esac
                 lmask "$e" "свой сервер"
             done
+            # серверы и подписки своего VPN
+            grep -oE '"(server|url)": *"[^"]+"' /data/adb/vpn_tether_vpn/store.json 2>/dev/null | sed -E 's/^"[a-z]+": *"//; s/"$//; s#^[a-z]+://([^/@]*@)?##; s#[/:?].*##' | \
+                sort -u | while read -r e; do [ "${#e}" -gt 3 ] && lmask "$e" "сервер VPN"; done
             # прежние адреса у оператора по тексту строк (ревью 21.12): «Network change: … ip=A→B gw=…», перезапуск dnsproxy
             # «wan:rmnet_data1@адрес»; свой сервер — «свой сервер ИМЯ (вход): выход АДРЕС», и с удалённым конфигом. Ключи DoH, MAC
             echo 's#(ip=)[0-9A-Fa-f.:]*→[0-9A-Fa-f.:]*#\1(адрес телефона)→(адрес телефона)#g'
@@ -375,6 +402,7 @@ case "$1" in
             echo; echo "=== настройки (vpn_tether.conf, без комментариев)"; grep -v '^[[:space:]]*#' "$CONF" 2>/dev/null | grep . | sed 's#://[^ ]*@#://***@#'
             echo; echo "=== журнал модуля (последние 3000 строк)"; tail -n 3000 "$LOG_FILE" 2>/dev/null
             echo; echo "=== журнал прошлого запуска (последние 500 строк)"; tail -n 500 "$LOG_FILE.prev" 2>/dev/null
+            echo; echo "=== свой VPN (последние 300 строк)"; tail -n 300 /data/local/tmp/vpn_tether_vpn.log 2>/dev/null
             echo; echo "=== сторож и подбор (последние 100)"; tail -n 100 "$ZEVENTS" 2>/dev/null
             echo; echo "=== стратегии сетей"; cat "$ZNETS2" 2>/dev/null
             echo; echo "=== свои стратегии сайтов"; cat "$ZALT" 2>/dev/null
@@ -458,6 +486,9 @@ case "$1" in
                 # Строка: «new vX.Y.Z <страница релиза>» или «none». Ничего не скачивает — только сообщает.
                 # update force (кнопка «Проверить» в «Сервисе») — спросить сейчас; не спросили — «fail» или «busy»
         U=/data/local/tmp/vpn_tether_update
+        # откуда сам модуль: у форка — его релизы, а не исходного проекта
+        R=$(sed -n 's#^updateJson=https://raw\.githubusercontent\.com/\([A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*\)/.*#\1#p' "$MODDIR/module.prop" 2>/dev/null)
+        [ -n "$R" ] || { echo none; exit 0; }
         F=0; [ "$2" = force ] && F=1
         # идёт подбор или создание WARP — их правила ловят curl от root: берём прежний ответ, спросим в другой раз
         if zscan_busy || warpgen_busy; then
@@ -465,15 +496,15 @@ case "$1" in
         elif [ "$F" = 1 ] || [ ! -s "$U" ] || [ -n "$(find "$U" -maxdepth 0 -mmin +360 2>/dev/null)" ]; then
             CA=/apex/com.android.conscrypt/cacerts
             [ -d "$CA" ] || CA=/system/etc/security/cacerts
-            gj() { curl -s -m 6 --capath "$CA" https://raw.githubusercontent.com/JagKubarev/vpn-tethering-ultra/main/update.json 2>/dev/null | tr -d '\r\n\t '; }
+            gj() { curl -s -m 6 --capath "$CA" "https://raw.githubusercontent.com/$R/main/update.json" 2>/dev/null | tr -d '\r\n\t '; }
             j=$(gj)
             # кнопка «Проверить»: первая попытка бывает мимо (18.11 на 13T: «не ответил», следующие — за 0,4 с) — вторая,
             # прежде чем сказать «GitHub не ответил»
             case "$j" in *versionCode*) ;; *) [ "$F" = 1 ] && { sleep 1; j=$(gj); } ;; esac
-            v=$(echo "$j" | grep -oE '"version":"v[0-9]+\.[0-9]+\.[0-9]+"' | grep -oE 'v[0-9.]+')
+            v=$(echo "$j" | grep -oE '"version":"v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9]+)?"' | cut -d'"' -f4)
             c=$(echo "$j" | grep -oE '"versionCode":[0-9]+' | grep -oE '[0-9]+$')
             # zip — только из релизов этого репозитория (окно обновления в WebUI, кнопка «Скачать»)
-            z=$(echo "$j" | grep -oE '"zipUrl":"https://github\.com/JagKubarev/vpn-tethering-ultra/releases/download/v[0-9.]+/[A-Za-z0-9_.-]+\.zip"' | cut -d'"' -f4)
+            z=$(echo "$j" | grep -oE '"zipUrl":"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/v[0-9a-z.-]+/[A-Za-z0-9_.-]+\.zip"' | cut -d'"' -f4 | grep -F "https://github.com/$R/")
             # не ответил GitHub — прежний ответ остаётся, новая попытка через 6 ч (touch)
             if [ -n "$v" ] && [ -n "$c" ]; then
                 echo "$c $v $z" > "$U"
@@ -483,7 +514,7 @@ case "$1" in
                 case "$c$cur" in ''|*[!0-9]*) ;; *)
                     if [ "$c" -gt "$cur" ]; then
                         curv=$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null)
-                        curl -s -m 8 --capath "$CA" https://raw.githubusercontent.com/JagKubarev/vpn-tethering-ultra/main/update-changelog.md 2>/dev/null | \
+                        curl -s -m 8 --capath "$CA" "https://raw.githubusercontent.com/$R/main/update-changelog.md" 2>/dev/null | \
                             tr -d '\r' | awk -v cur="$curv" '/^# v[0-9]/ { if ($2 == cur) exit; n++; if (n > 5) exit } n { print }' | \
                             head -c 12000 > "$U.md.$$"
                         # не скачался — без списка, а не прежний (ревью 14.12: там могла быть уже стоящая версия);
@@ -499,7 +530,7 @@ case "$1" in
         c=""; v=""; z=""; read -r c v z < "$U" 2>/dev/null
         case "$c$cur" in ''|*[!0-9]*) echo none; exit 0 ;; esac
         if [ "$c" -gt "$cur" ]; then
-            echo "new $v https://github.com/JagKubarev/vpn-tethering-ultra/releases/tag/$v"
+            echo "new $v https://github.com/$R/releases/tag/$v"
             [ -n "$z" ] && echo "zip $z"
         else echo none; fi
         ;;

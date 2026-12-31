@@ -98,7 +98,10 @@ _parse_ip6_safe() {
 
 detect_tun_name() {
     local iface default_iface=""
-    
+
+    # свой VPN модуля (lib/myvpn.sh) — раньше VPN-приложений: телефон идёт через него
+    myvpn_on && { echo "$MYVPN_TUN"; return 0; }
+
     default_iface=$($ip route get 8.8.8.8 2>/dev/null | \
         awk '{for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')
     
@@ -343,6 +346,8 @@ get_active_tether_ifaces_heuristic() {
 
 get_vpn_dns() {
     local now=$(date +%s)
+    # свой VPN: порт 53 в туннеле ядро забирает себе; IPv6 раздачи при VPN закрыт
+    myvpn_is_tun && { echo "$MYVPN_DNS4|"; return; }
     if [ -n "$VPN_DNS_CACHE" ] && [ "$VPN_DNS_CACHE" != "|" ] && [ $((now - VPN_DNS_CACHE_TIME)) -lt 30 ]; then
         echo "$VPN_DNS_CACHE"
         return
@@ -472,6 +477,11 @@ get_tun_mtu() {
 read_table_index() {
     local iface=$1 attempts=15 delay_ms=100 index name cand last live ifx miss=""
 
+    # таблица своего VPN — не от netd, в rt_tables её нет
+    if [ "$iface" = "$MYVPN_TUN" ]; then
+        [ -d "/sys/class/net/$iface" ] || return 1
+        echo "$MYVPN_TABLE"; return 0
+    fi
     [ -s /data/misc/net/rt_tables ] || { sleep 1; return 1; }
     # Нет самого ифейса (VPN выключен) — ждать строку в rt_tables бессмысленно.
     # Ретраи нужны только сразу после появления tun, пока netd не дописал таблицу.

@@ -1266,6 +1266,9 @@ zapret_rules_on() {
         # метку выше на rmnet стирает qcom_qos_reset — дублируем по группе сокета.
         # own=0: любое такое правило забрало бы весь трафик до NFQUEUE
         zapret_cap own && $t -t mangle -A "$CHAIN_ZAPRET" -m owner --gid-owner "$ZAPRET_GID" -j RETURN 2>/dev/null
+        # свой VPN к серверу — мимо обхода, как VPN-приложения (свой приём — MYVPN_FRAGMENT); группа — по той же причине
+        $t -t mangle -A "$CHAIN_ZAPRET" -m mark --mark "$MYVPN_MARK/$MYVPN_MARK" -j RETURN 2>/dev/null
+        zapret_cap own && $t -t mangle -A "$CHAIN_ZAPRET" -m owner --gid-owner "$MYVPN_GID" -j RETURN 2>/dev/null
         # проверки демона (белые списки, есть ли сеть) — мимо обхода при любых настройках, до правила DoH ниже
         # кроме адресов Meta из dns/yota-alt.txt и Википедии (IPW_WIKI): их проверка (yalt_ok, tls) — через обход, как у приложений
         if [ "$t" = "$iptables" ] && zapret_cap own && [ -f "$DNS_YALT_LIST" ]; then
@@ -1445,7 +1448,7 @@ ipwave_tick() {   # now
         if [ -z "$on" ]; then
             [ "$own$alien$y" = 001 ] || continue
             IPW_ON="$IPW_ON${IPW_ON:+ }$s:$ts"; ch=1
-            log "$(ipwave_name "$s"): оператор закрыл по IP — три адреса молчат и с посторонним именем, остальная сеть есть. Обход не поможет, обычно проходит само за 5–30 мин; подбор придерживаю"
+            log "WARNING: $(ipwave_name "$s"): оператор закрыл по IP — три адреса молчат и с посторонним именем, остальная сеть есть. Обход не поможет, обычно проходит само за 5–30 мин; подбор придерживаю"
         elif [ "$own" -ge 2 ]; then
             IPW_ON=$(echo " $IPW_ON " | sed "s/ $s:[0-9]* / /; s/^ *//; s/ *$//"); ch=1
             log "$(ipwave_name "$s"): снова отвечает, была закрыта $((($1 - on + 30) / 60)) мин"
@@ -1759,7 +1762,7 @@ zapret_reconcile() {
             _hooks_bad=1
             # повтор не вставших GGC/пометки видео — не «правила пропали»
             if [ "$GGC_FAILS" -gt 0 ] || [ "$YT_DEAD_STATE" = "fail" ]; then
-                log "zapret: повторяю правила «мимо кэшей оператора»/повтора видеосоединений (попытка $((GGC_FAILS > YT_DEAD_FAILS ? GGC_FAILS + 1 : YT_DEAD_FAILS + 1)) из 3)"
+                log "WARNING: zapret: повторяю правила «мимо кэшей оператора»/повтора видеосоединений (попытка $((GGC_FAILS > YT_DEAD_FAILS ? GGC_FAILS + 1 : YT_DEAD_FAILS + 1)) из 3)"
                 ZAPRET_RETRY_LOGGED=1
             fi
         fi
@@ -1773,7 +1776,7 @@ zapret_reconcile() {
         elif [ "$excl" != "$ZAPRET_EXCL_RUN" ]; then
             log "zapret: исключения (VPN-клиенты и «мимо обхода»): ${excl:-нет}"
         else
-            [ "$ZAPRET_RETRY_LOGGED" = 1 ] || log "WATCHDOG: zapret: правила пропали, ставлю заново"
+            [ "$ZAPRET_RETRY_LOGGED" = 1 ] || log "WARNING: WATCHDOG: zapret: правила пропали, ставлю заново"
             ZAPRET_RETRY_LOGGED=0
         fi
         ZAPRET_EXCL_RUN="$excl"

@@ -39,14 +39,14 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * WebUI модуля VPN Tethering Ultra без менеджера KernelSU: страница
+ * «Все настройки модуля»: WebUI VPN Tethering Ultra без менеджера KernelSU. Страница
  * /data/adb/modules/vpn-to-hotspot-usb/webroot/ читается через root и отдаётся
  * WebView по https://mui.kernelsu.org/ (тот же адрес, что у KernelSU, — тот же
  * origin для localStorage и «безопасный контекст» для буфера обмена).
  */
-public class MainActivity extends Activity {
+public class WebUiActivity extends Activity {
     static final String TAG = "vt_webui";
-    static final String MOD = "/data/adb/modules/vpn-to-hotspot-usb";
+    static final String MOD = Mod.DIR;
     private static final String HOST = "mui.kernelsu.org";
     private static final int REQ_FILE = 1;
     static final int REQ_LOGIN = 2;
@@ -180,14 +180,15 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onConsoleMessage(ConsoleMessage m) {
-                Log.d(TAG, m.message() + " @" + m.lineNumber());
+                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Log.e(TAG, m.message() + " @" + m.lineNumber());
+                else if (m.messageLevel() == ConsoleMessage.MessageLevel.WARNING) Log.w(TAG, m.message() + " @" + m.lineNumber());
                 return true;
             }
 
             // confirm()/alert() страницы: свой диалог, без заголовка «Подтвердите действие на https://mui.kernelsu.org»
             @Override
             public boolean onJsConfirm(WebView v, String url, String text, JsResult res) {
-                new AlertDialog.Builder(MainActivity.this)
+                new AlertDialog.Builder(WebUiActivity.this)
                         .setMessage(text)
                         .setPositiveButton(android.R.string.ok, (d, w) -> res.confirm())
                         .setNegativeButton(android.R.string.cancel, (d, w) -> res.cancel())
@@ -198,7 +199,7 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean onJsAlert(WebView v, String url, String text, JsResult res) {
-                new AlertDialog.Builder(MainActivity.this)
+                new AlertDialog.Builder(WebUiActivity.this)
                         .setMessage(text)
                         .setPositiveButton(android.R.string.ok, (d, w) -> res.confirm())
                         .setOnCancelListener(d -> res.confirm())

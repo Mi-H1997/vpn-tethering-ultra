@@ -169,7 +169,7 @@ tgws_reconcile() {
     # vttgws: один на всё время, слушает и при снятых правилах
     if [ -z "$(tgws_pids)" ]; then
         : > "$TGWS_LOG"; TGWS_LOG_SEEN=0
-        setsid $SUG_CMD "$TGWS_GID" -c "exec $TGWS_BIN run -listen 0.0.0.0:$TGWS_PORT -front $TG_WS_FRONT" </dev/null >> "$TGWS_LOG" 2>&1 &
+        setsid $SUG_CMD "$TGWS_GID" -c "VT_VERBOSE=$LOG_VERBOSE exec $TGWS_BIN run -listen 0.0.0.0:$TGWS_PORT -front $TG_WS_FRONT" </dev/null >> "$TGWS_LOG" 2>&1 &
         [ "$TGWS_STATE" = on ] && log "WARNING: Telegram через фронтенд: vttgws не работал — запущен снова"
     fi
     case "$TGWS_STATE" in
@@ -185,7 +185,7 @@ tgws_reconcile() {
                 TGWS_DCS="$dcs"; TGWS_STATE="on"; TGWS_FAIL_NET=""
             else
                 [ -n "$TGWS_RULES_SIG" ] || [ "$TGWS_FAIL_NET" != "$TGWS_NET" ] && \
-                    log "Telegram через фронтенд $TG_WS_FRONT: не отвечает ($(head -n 1 "$TGWS_PROBE_OUT" | cut -c1-120)) — Telegram как раньше, повтор через 10 мин"
+                    log "WARNING: Telegram через фронтенд $TG_WS_FRONT: не отвечает ($(head -n 1 "$TGWS_PROBE_OUT" | cut -c1-120)) — Telegram как раньше, повтор через 10 мин"
                 TGWS_DCS=""; TGWS_STATE="fail"; TGWS_FAIL_NET="$TGWS_NET"
                 tgws_rules_off
             fi

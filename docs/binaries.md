@@ -13,6 +13,9 @@
 | `amneziawg-go` | Туннель AmneziaWG: WARP и свой сервер | WARP включён, протокол AmneziaWG; свой сервер | 3,3 МБ |
 | `awg` | Настраивает этот туннель и показывает его состояние | Там же, короткими вызовами | 0,1 МБ |
 | `usque` | WARP по протоколу MASQUE, как у приложения 1.1.1.1 (HTTP/3 по UDP или HTTP/2 по TCP) | WARP включён, протокол MASQUE | 13,7 МБ |
+| `sing-box` | Ядро своего VPN: tun77 и соединение с вашим сервером | Свой VPN включён; замер задержки серверов | 42 МБ |
+| `vtvpn` | Серверы и подписки, запуск `sing-box`, маршруты и сторож своего VPN | Свой VPN включён; команды `webctl.sh vpn` | 7 МБ |
+| `vttgws` | Telegram через веб-адреса; ретранслятор раздачи для строгих VPN-клиентов | `TG_WS` (включено); `TETHER_RELAY` | 5 МБ |
 | `vtfox` | Клиент Firefox VPN: вход, список серверов, локальный прокси; открывает WARP в выбранной стране | Firefox VPN включён или выбрана страна WARP | 8,3 МБ |
 | `hev-socks5-tproxy` | Заводит соединения телефона и раздачи в прокси `vtfox` | Firefox VPN включён | 0,3 МБ |
 | `curl` | Проверки сайтов, DNS и выходов | Когда в прошивке нет своего или он не запускается | 6,5 МБ |
@@ -28,6 +31,7 @@
 
 - `dnsproxy` — на выбранный DoH-сервер и запасные.
 - `amneziawg-go`, `usque` — на серверы Cloudflare или на ваш сервер.
+- `sing-box` — на ваш VPN-сервер; `vtvpn` — на адреса ваших подписок и для проверки туннеля к gstatic.com и cp.cloudflare.com.
 - `vtfox` — к Mozilla (вход, пропуск, список серверов) и на серверы Firefox VPN (Fastly). Сессия хранится на телефоне, в `/data/adb/vpn_tether_fx`.
 - `curl` — на проверяемые сайты; им же модуль создаёт конфиги WARP через API Cloudflare.
 - Остальные своих адресов не имеют: работают с соединениями, которые открыли приложения.
@@ -44,6 +48,8 @@
 | `usque` | v4.2.1 | [Diniboy1123/usque](https://github.com/Diniboy1123/usque): arm64 — файл из релиза, armv7 — своя сборка ([`tools/usque`](../tools/usque)): в релизе под Android её нет | MIT |
 | `hev-socks5-tproxy` | 2.15.0 | [heiher/hev-socks5-tproxy](https://github.com/heiher/hev-socks5-tproxy), файл из релиза | MIT |
 | `curl` | 8.23.0 | [curl](https://github.com/curl/curl) с OpenSSL 3.6.5, ngtcp2 1.26.0, nghttp3 1.19.0; сборка в GitHub Actions (`build-curl.yml`) | curl, Apache-2.0, MIT |
+| `sing-box` | 1.14.13, своя сборка без правок | [SagerNet/sing-box](https://github.com/SagerNet/sing-box), [`tools/sing-box`](../tools/sing-box) | GPL-3.0 |
+| `vtvpn` | свой | [`tools/vtvpn`](../tools/vtvpn) | GPL-3.0 |
 | `vtfox` | свой | [`tools/vtfox`](../tools/vtfox); порядок обмена — из fxpool-proxy, QUIC — [quic-go](https://github.com/quic-go/quic-go) 0.60.0 | GPL-3.0; у них MIT |
 | `vtqrace`, `vtrace`, `vtpoke`, `vtgid` | свои | [`tools/vtqrace`](../tools/vtqrace), [`tools/vtrace`](../tools/vtrace), [`tools/vtpoke`](../tools/vtpoke), [`tools/vtgid`](../tools/vtgid) — C, NDK r28 | GPL-3.0 |
 | `vtswap` | свой | [`tools/vtswap`](../tools/vtswap) — Go 1.26 | GPL-3.0 |

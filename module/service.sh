@@ -793,6 +793,12 @@
 #   режет), QUIC раздачи — отказ. uid VPN-клиента запоминается (/data/adb/vpn_tether_relay_uids) — в следующий раз сразу.
 #   Стенд: HTTPS у клиента 204, 10 МБ 1,34 МБ/с (телефон 1,61). TG_WS: судим и по настоящим сеансам (SESS OK/BAD
 #   от vttgws): 3 заморозки подряд — на этой сети выкл. на 30 мин (стенд: обрыв ответов после рукопожатия).
+# v3.31.0-fork4 (форк Mi-H1997, 31.12) — свой VPN (MYVPN_*, lib/myvpn.sh, tools/vtvpn) и приложение:
+#   sing-box 1.14.13 от root на своём tun77 (таблица 1977, ip rule 2800–2899, метка ядра 0x00400000, gid 3988), без
+#   VpnService. Супервизор vtvpn отдельно от демона: перезапуск модуля VPN не рвёт. Стек tun у sing-box проводит TCP через
+#   устройство дважды — счётчики берём у ядра (clash API на 127.0.0.1, порт закрыт всем, кроме root: VPN_MY_API).
+#   Стенд: сервер замолчал — замечено за ~10 с, запасной работает через 32–39 с, возврат на основной через ~6 мин после
+#   того, как он ожил; раздача переходит на VPN и обратно за 2–8 с. Журналы: только WARNING/ERROR, остальное — LOG_VERBOSE=1.
 # ============================================================================
 # ============================================================================
 
@@ -1270,6 +1276,19 @@ WARP_CHAIN_SKIP_TG=0    # 1 — сети Telegram мимо своего серв
 WARP_GOOGLE=0           # сети Google (goog.json) — в «волны» ТСПУ
 WARP_TELEGRAM=1         # сети Telegram (заблокирован по IP)
 WARP_APPS=""            # приложения телефона целиком (пакеты через пробел)
+# Свой VPN модуля (lib/myvpn.sh, bin/vtvpn, bin/sing-box): серверы и подписки — /data/adb/vpn_tether_vpn, их добавляют в приложении
+# или «webctl.sh vpn add». Туннель от root, без VPN-службы Android: место VPN в системе свободно, значка ключа нет
+MYVPN_ENABLE=0          # 1 — поднят (и сам поднимается после перезагрузки); переключает кнопка в приложении
+MYVPN_PHONE=1           # 1 — через VPN и сам телефон, 0 — только раздача
+MYVPN_APPS_MODE="excl"  # excl — все приложения, кроме MYVPN_APPS; only — только они
+MYVPN_APPS=""           # пакеты через пробел, клон — pkg@N
+MYVPN_RU=0              # 1 — российские сайты и адреса мимо VPN
+MYVPN_DNS="https://1.1.1.1/dns-query"   # DNS через туннель: https://…, tls://… или адрес
+MYVPN_FRAGMENT=0        # дробить первый пакет TLS к серверу: 0 — нет, 1 — на записи TLS, 2 — на пакеты TCP (медленнее)
+MYVPN_FALLBACK=1        # 1 — сервер молчит и после перезапуска ядра: взять запасной, самый быстрый из отвечающих
+MYVPN_SUB_HOURS=12      # обновлять подписки раз в N часов, 0 — только вручную
+# Журнал: 0 — только предупреждения и ошибки (WARNING, ERROR), 1 — подробный: всё, что делает модуль, для поиска неполадок
+LOG_VERBOSE=0
 OPERA_ENABLE=0          # запасной выход: Firefox VPN (Mozilla), нужен вход — WebUI «Выходы» (lib/opera.sh)
 OPERA_FX_COUNTRY=REC    # страна Firefox VPN: REC — рекомендуемая, ближайший сервер; две буквы (DE, US, NL…)
 OPERA_FX_QUIC=0         # Firefox VPN: 0 — сначала TCP, 1 — сначала QUIC (TCP замедляют); молчит один — модуль берёт другой
@@ -1403,7 +1422,7 @@ _conf_set() {   # _conf_set KEY VALUE  (KEY уже из белого списк�
     case "$key" in
         VT_PAUSE|DNSPROXY_ENABLE|DNS_GEO_STRICT|DNS_GEO_AUTO|DNS_PHONE|KILL_SWITCH|KILL_SWITCH_STRICT|NET_PROFILE_ADAPTIVE|STATUS_IN_DESCRIPTION|\
         DNS_VIA_ZAPRET|ZAPRET_ENABLE|ZAPRET_PHONE|ZAPRET_QUIC_BLOCK|ZAPRET_QUIC_FAKE|QUIC_BLOCK_YT|QUIC_YT_FAKE|ZAPRET_PER_NET|DNS_META_EU|DNS_RU|YT_GGC_BLOCK|\
-        OPERA_ENABLE|OPERA_TELEGRAM|TG_WS|OPERA_GOOGLE|OPERA_PHONE|OPERA_TETHER|YT_DEAD_FAILFAST|YT_WSSIZE_RAMP|YT_RAMP_REQ|YT_RACE|YT_QRACE|YT_RACE_TETHER|META_SWAP|ZAPRET_WATCHDOG|ZAPRET_AUTOPICK|TETHER_STEALTH|TETHER_TTL_STRICT|TETHER_TTL_FIX|ZAPRET_ALT|WARP_ENABLE|WARP_GOOGLE|WARP_TELEGRAM|WARP_PHONE|WARP_TETHER|WARP_SPEED_HIST|WARP_STICK|WARP_VIA_FX|WARP_CHAIN_SKIP_TG|WARP_MASQUE_H2|OPERA_FX_QUIC|WARP_ALL_PHONE|WARP_ALL_TETHER|WARP_ALL_RU|WARP_TCPDEAD|OPERA_ALL_PHONE|OPERA_ALL_TETHER|OPERA_ALL_RU)
+        MYVPN_ENABLE|MYVPN_PHONE|MYVPN_RU|MYVPN_FALLBACK|LOG_VERBOSE|OPERA_ENABLE|OPERA_TELEGRAM|TG_WS|OPERA_GOOGLE|OPERA_PHONE|OPERA_TETHER|YT_DEAD_FAILFAST|YT_WSSIZE_RAMP|YT_RAMP_REQ|YT_RACE|YT_QRACE|YT_RACE_TETHER|META_SWAP|ZAPRET_WATCHDOG|ZAPRET_AUTOPICK|TETHER_STEALTH|TETHER_TTL_STRICT|TETHER_TTL_FIX|ZAPRET_ALT|WARP_ENABLE|WARP_GOOGLE|WARP_TELEGRAM|WARP_PHONE|WARP_TETHER|WARP_SPEED_HIST|WARP_STICK|WARP_VIA_FX|WARP_CHAIN_SKIP_TG|WARP_MASQUE_H2|OPERA_FX_QUIC|WARP_ALL_PHONE|WARP_ALL_TETHER|WARP_ALL_RU|WARP_TCPDEAD|OPERA_ALL_PHONE|OPERA_ALL_TETHER|OPERA_ALL_RU)
             case "$val" in 0|1) ;; *) ok=0 ;; esac ;;
         ZAPRET_WATCHDOG_MIN)
             case "$val" in ''|*[!0-9]*) ok=0 ;; *) [ "$val" -ge 5 ] && [ "$val" -le 240 ] || ok=0 ;; esac ;;
@@ -1467,7 +1486,17 @@ _conf_set() {   # _conf_set KEY VALUE  (KEY уже из белого списк�
             # как WARP_DOMAINS, плюс «!домен» — и через адреса общих CDN
             case "$val" in *[!a-z0-9.\ !-]*) ok=0 ;; esac
             [ ${#val} -le 2000 ] || ok=0 ;;
-        QUIC_BLOCK_APPS|WARP_APPS|OPERA_APPS|ZAPRET_EXCL_APPS|WARP_CHAIN_SKIP|WARP_ALL_EXCL)
+        MYVPN_APPS_MODE) case "$val" in excl|only) ;; *) ok=0 ;; esac ;;
+        MYVPN_FRAGMENT)  case "$val" in 0|1|2) ;; *) ok=0 ;; esac ;;
+        MYVPN_SUB_HOURS)
+            case "$val" in ''|*[!0-9]*) ok=0 ;; *) [ "$val" -le 720 ] || ok=0 ;; esac ;;
+        MYVPN_DNS)
+            case "$val" in
+                *[!A-Za-z0-9._:/\[\]-]*) ok=0 ;;
+                https://?*|tls://?*|quic://?*|h3://?*|tcp://?*|udp://?*) ;;
+                *://*|*/*|*[!0-9a-fA-F.:]*|'') ok=0 ;;
+            esac ;;
+        MYVPN_APPS|QUIC_BLOCK_APPS|WARP_APPS|OPERA_APPS|ZAPRET_EXCL_APPS|WARP_CHAIN_SKIP|WARP_ALL_EXCL)
             # имена пакетов; пусто — допустимо (выключить); клон — pkg@N (N — пользователь)
             case "$val" in *[!A-Za-z0-9._@\ ]*) ok=0 ;; esac
             if [ "$ok" = "1" ]; then
@@ -1506,7 +1535,7 @@ load_user_conf() {
 }
 
 # Ключи, которые можно задать в vpn_tether.conf (и из WebUI)
-CONF_KEYS="VT_PAUSE DNSPROXY_ENABLE DNS_DIRECT DNS_VPN DNS_PHONE DNS_UPSTREAMS DNS_FALLBACKS DNS_GEO_UPSTREAMS DNS_GEO_DOMAINS DNS_GEO_STRICT DNS_GEO_MODE DNS_GEO_AUTO DNS_VPN_UPSTREAMS DNS_BOOTSTRAP DNS_HEALTH_INTERVAL DNS_HEALTH_RECOVER KILL_SWITCH KILL_SWITCH_STRICT NET_PROFILE_ADAPTIVE STATUS_IN_DESCRIPTION QUIC_BLOCK_APPS QUIC_BLOCK_YT QUIC_YT_FAKE ZAPRET_ENABLE ZAPRET2_STRATEGY ZAPRET2_ARGS ZAPRET2_FAKE_SNI ZAPRET_MODE ZAPRET_PHONE ZAPRET_QUIC_BLOCK ZAPRET_QUIC_FAKE ZAPRET_EXCL_APPS ZAPRET_PER_NET DNS_META_EU DNS_META_ECS DNS_META_UPSTREAMS DNS_RU DNS_VIA_ZAPRET YT_GGC_BLOCK YT_DEAD_FAILFAST YT_WSSIZE_RAMP YT_RAMP_REQ YT_RAMP_HOURS YT_RACE YT_QRACE YT_RACE_TETHER META_SWAP YT_RETRY_MAX ZAPRET_WATCHDOG ZAPRET_AUTOPICK ZAPRET_WATCHDOG_MIN TETHER_STEALTH TETHER_TTL_STRICT TETHER_TTL_FIX ZAPRET_ALT ZAPRET_ALT_MIN ZAPRET_AUTO_FAIL WARP_ENABLE WARP_CONF WARP_I1 WARP_ENGINE WARP_COUNTRY WARP_MASQUE_SNI WARP_MASQUE_PORT WARP_MASQUE_H2 WARP_CHAIN WARP_CHAIN_SKIP WARP_VIA_FX WARP_CHAIN_SKIP_TG WARP_STRICT WARP_STICK WARP_GOOGLE WARP_TELEGRAM WARP_APPS WARP_DOMAINS WARP_PHONE WARP_TETHER WARP_SPEED_HIST WARP_ALL_PHONE WARP_ALL_TETHER WARP_ALL_RU WARP_UP_MBIT WARP_UP_CHAIN_MBIT WARP_TCPDEAD WARP_WL WARP_ALL_EXCL OPERA_ALL_PHONE OPERA_ALL_TETHER OPERA_ALL_RU OPERA_ENABLE OPERA_FX_COUNTRY OPERA_FX_QUIC OPERA_DOMAINS OPERA_TELEGRAM OPERA_GOOGLE OPERA_APPS OPERA_PHONE OPERA_TETHER TG_WS TG_WS_FRONT TETHER_RELAY"
+CONF_KEYS="VT_PAUSE DNSPROXY_ENABLE DNS_DIRECT DNS_VPN DNS_PHONE DNS_UPSTREAMS DNS_FALLBACKS DNS_GEO_UPSTREAMS DNS_GEO_DOMAINS DNS_GEO_STRICT DNS_GEO_MODE DNS_GEO_AUTO DNS_VPN_UPSTREAMS DNS_BOOTSTRAP DNS_HEALTH_INTERVAL DNS_HEALTH_RECOVER KILL_SWITCH KILL_SWITCH_STRICT NET_PROFILE_ADAPTIVE STATUS_IN_DESCRIPTION QUIC_BLOCK_APPS QUIC_BLOCK_YT QUIC_YT_FAKE ZAPRET_ENABLE ZAPRET2_STRATEGY ZAPRET2_ARGS ZAPRET2_FAKE_SNI ZAPRET_MODE ZAPRET_PHONE ZAPRET_QUIC_BLOCK ZAPRET_QUIC_FAKE ZAPRET_EXCL_APPS ZAPRET_PER_NET DNS_META_EU DNS_META_ECS DNS_META_UPSTREAMS DNS_RU DNS_VIA_ZAPRET YT_GGC_BLOCK YT_DEAD_FAILFAST YT_WSSIZE_RAMP YT_RAMP_REQ YT_RAMP_HOURS YT_RACE YT_QRACE YT_RACE_TETHER META_SWAP YT_RETRY_MAX ZAPRET_WATCHDOG ZAPRET_AUTOPICK ZAPRET_WATCHDOG_MIN TETHER_STEALTH TETHER_TTL_STRICT TETHER_TTL_FIX ZAPRET_ALT ZAPRET_ALT_MIN ZAPRET_AUTO_FAIL WARP_ENABLE WARP_CONF WARP_I1 WARP_ENGINE WARP_COUNTRY WARP_MASQUE_SNI WARP_MASQUE_PORT WARP_MASQUE_H2 WARP_CHAIN WARP_CHAIN_SKIP WARP_VIA_FX WARP_CHAIN_SKIP_TG WARP_STRICT WARP_STICK WARP_GOOGLE WARP_TELEGRAM WARP_APPS WARP_DOMAINS WARP_PHONE WARP_TETHER WARP_SPEED_HIST WARP_ALL_PHONE WARP_ALL_TETHER WARP_ALL_RU WARP_UP_MBIT WARP_UP_CHAIN_MBIT WARP_TCPDEAD WARP_WL WARP_ALL_EXCL OPERA_ALL_PHONE OPERA_ALL_TETHER OPERA_ALL_RU OPERA_ENABLE OPERA_FX_COUNTRY OPERA_FX_QUIC OPERA_DOMAINS OPERA_TELEGRAM OPERA_GOOGLE OPERA_APPS OPERA_PHONE OPERA_TETHER TG_WS TG_WS_FRONT TETHER_RELAY MYVPN_ENABLE MYVPN_PHONE MYVPN_APPS_MODE MYVPN_APPS MYVPN_RU MYVPN_DNS MYVPN_FRAGMENT MYVPN_FALLBACK MYVPN_SUB_HOURS LOG_VERBOSE"
 # Убранные ключи: в старом конфиге — молча мимо, без «неизвестный ключ» (15.11)
 CONF_RETIRED="YT_DEAD_WARP YT_SLOW_RETRY OPERA_ENGINE OPERA_COUNTRY OPERA_API_PROXY ZAPRET_ENGINE ZAPRET_STRATEGY ZAPRET_ARGS"
 # Значения по умолчанию — снимок до чтения файла: при перечитывании (WebUI)
@@ -1860,6 +1889,9 @@ done
 # MASQUE (WARP_ENGINE=masque): usque; для armv7 — своя сборка (tools/usque), в релизе её нет
 USQUE_BIN=""
 for _c in $_WG_ARCH; do [ -x "$MODULE_DIR/bin/usque-$_c" ] && { USQUE_BIN="$MODULE_DIR/bin/usque-$_c"; break; }; done
+# --- Свой VPN ---
+MYVPN_BIN=""
+for _c in $_WG_ARCH; do [ -x "$MODULE_DIR/bin/vtvpn-$_c" ] && [ -x "$MODULE_DIR/bin/sing-box-$_c" ] && { MYVPN_BIN="$MODULE_DIR/bin/vtvpn-$_c"; break; }; done
 # --- Telegram через фронтенд ---
 TGWS_BIN=""
 for _c in $_WG_ARCH; do [ -x "$MODULE_DIR/bin/vttgws-$_c" ] && { TGWS_BIN="$MODULE_DIR/bin/vttgws-$_c"; break; }; done
@@ -2130,6 +2162,8 @@ LOG_REPEAT_THRESHOLD=5
 # ------------------------------------------------------------------------
 # shellcheck source=lib/common.sh
 . "$MODULE_DIR/lib/common.sh"
+# shellcheck source=lib/myvpn.sh
+. "$MODULE_DIR/lib/myvpn.sh"
 # shellcheck source=lib/net.sh
 . "$MODULE_DIR/lib/net.sh"
 # shellcheck source=lib/dns.sh
@@ -2166,7 +2200,7 @@ trap 'cleanup_on_exit' TERM INT
 # Прошлый лог не затираем: после ребута он — единственный след того, что
 # случилось (20.10 так потеряли "iif netd|wlan2")
 [ -s "$LOG_FILE" ] && mv -f "$LOG_FILE" "$LOG_FILE.prev" 2>/dev/null
-echo "=== VPN Tether v3.31.0-fork3 Started $(date) ===" > "$LOG_FILE"
+echo "=== VPN Tether v3.31.0-fork4 Started $(date) ===" > "$LOG_FILE"
 
 log "Daemon started with PID $$"
 # googlevideo.com напрямую — только через обход: до запуска nfqws DROP (YT_HOLD_MAX, снимает yt_hold_check)
@@ -2217,6 +2251,7 @@ while [ ! -f /data/misc/net/rt_tables ] && [ $RT_WAIT -lt 30 ]; do
 done
 [ -f /data/misc/net/rt_tables ] && log "rt_tables found" || log "WARNING: rt_tables not found, continuing anyway"
 
+myvpn_start
 TUN_NAME=$(detect_tun_name)
 log "TUN: $TUN_NAME"
 

@@ -142,7 +142,7 @@ final class KsuBridge {
     /** Вход Mozilla для Firefox VPN — своё, в KernelSU этого нет: страница проверяет наличие. */
     @JavascriptInterface
     public void fxLogin() {
-        act.runOnUiThread(() -> act.startActivityForResult(new Intent(act, LoginActivity.class), MainActivity.REQ_LOGIN));
+        act.runOnUiThread(() -> act.startActivityForResult(new Intent(act, LoginActivity.class), WebUiActivity.REQ_LOGIN));
     }
 
     /** Сессия после входа, один раз; пусто — входа не было. */

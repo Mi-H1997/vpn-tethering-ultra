@@ -220,9 +220,9 @@ guard_left_v6() {
 guard_v6_check() {
     $ip6tables -C FORWARD -j DROP 2>/dev/null && return 0
     if $ip6tables -I FORWARD -j DROP 2>/dev/null; then
-        log "WATCHDOG: ip6tables FORWARD DROP пропал — вернул"; return 0
+        log "WARNING: WATCHDOG: ip6tables FORWARD DROP пропал — вернул"; return 0
     fi
-    log "WATCHDOG: ip6tables FORWARD DROP пропал и не встал"; return 1
+    log "WARNING: WATCHDOG: ip6tables FORWARD DROP пропал и не встал"; return 1
 }
 
 guard_down() {
@@ -279,18 +279,18 @@ verify_active_rules() {
     for iface in $LAST_TETHER_IFACES; do
         case "$rules" in
             *"iif $iface lookup $LAST_TUN_INDEX"*|*"iif $iface lookup $TUN_NAME"*) ;;
-            *) log "WATCHDOG: ip rule iif $iface -> $LAST_TUN_INDEX пропало"; return 1 ;;
+            *) log "WARNING: WATCHDOG: ip rule iif $iface -> $LAST_TUN_INDEX пропало"; return 1 ;;
         esac
     done
 
     $ip route show table "$LAST_TUN_INDEX" 2>/dev/null | grep -q . || {
-        log "WATCHDOG: таблица $LAST_TUN_INDEX пустая (stale)"; return 1; }
+        log "WARNING: WATCHDOG: таблица $LAST_TUN_INDEX пустая (stale)"; return 1; }
 
     $iptables -C FORWARD -j "$CHAIN_FWD" 2>/dev/null || {
-        log "WATCHDOG: хук FORWARD -> $CHAIN_FWD пропал"; return 1; }
+        log "WARNING: WATCHDOG: хук FORWARD -> $CHAIN_FWD пропал"; return 1; }
 
     $iptables -t nat -C POSTROUTING -j "$CHAIN_POST" 2>/dev/null || {
-        log "WATCHDOG: хук nat POSTROUTING -> $CHAIN_POST пропал"; return 1; }
+        log "WARNING: WATCHDOG: хук nat POSTROUTING -> $CHAIN_POST пропал"; return 1; }
 
     # DNS клиентов в VPN-режиме всегда через нашу цепочку (DNAT или dnsproxy);
     # без хука клиенты спрашивали бы DNS раздачи — мимо VPN
@@ -298,15 +298,15 @@ verify_active_rules() {
     if ! $iptables -t nat -C PREROUTING -j "$CHAIN_DNS" 2>/dev/null; then
         if $iptables -t nat -L "$CHAIN_DNS" -n >/dev/null 2>&1 && \
            $iptables -t nat -I PREROUTING 1 -j "$CHAIN_DNS" 2>/dev/null; then
-            log "WATCHDOG: хук nat PREROUTING -> $CHAIN_DNS пропал — вернул"
+            log "WARNING: WATCHDOG: хук nat PREROUTING -> $CHAIN_DNS пропал — вернул"
         else
-            log "WATCHDOG: хук nat PREROUTING -> $CHAIN_DNS пропал"; return 1
+            log "WARNING: WATCHDOG: хук nat PREROUTING -> $CHAIN_DNS пропал"; return 1
         fi
     fi
 
     if [ "$KILL_SWITCH" = "1" ]; then
         $iptables -C FORWARD -j "$CHAIN_GUARD" 2>/dev/null || {
-            log "WATCHDOG: kill-switch снят, переставляю"; return 1; }
+            log "WARNING: WATCHDOG: kill-switch снят, переставляю"; return 1; }
     fi
 
     return 0
@@ -435,7 +435,7 @@ block_reconcile() {
     [ "$BLOCK_TICK" -ge 15 ] || return 0
     BLOCK_TICK=0
     $iptables -t mangle -C PREROUTING -j "$CHAIN_BLOCK" 2>/dev/null || {
-        log "WATCHDOG: хук блокировки устройств пропал, ставлю заново"; block_apply; }
+        log "WARNING: WATCHDOG: хук блокировки устройств пропал, ставлю заново"; block_apply; }
 }
 
 apply_iface_optimizations() {
@@ -588,9 +588,10 @@ setup_vpn_rules() {
     apply_advanced_speed_tweaks
 
 # Принудительно ставим safe_mtu на tun0 (нужно для UDP)
-$ip link set dev "$TUN_NAME" mtu "$tun_mtu" 2>/dev/null && \
+# свой VPN не трогаем: ядро читает пакеты по своему MTU 9000, сегменты клиентов ограничивает MSS ниже
+myvpn_is_tun || { $ip link set dev "$TUN_NAME" mtu "$tun_mtu" 2>/dev/null && \
     log "tun0 MTU set to $tun_mtu (was $ORIGINAL_TUN_MTU)" || \
-    log "WARNING: failed to set tun0 MTU (VPN app owns it)"
+    log "WARNING: failed to set tun0 MTU (VPN app owns it)"; }
 
     # --- FORWARD: порядок ESTABLISHED → MSS → разрешение ---
     # Всё — ПОД guard (hard, поставлен выше): ESTABLISHED на 1-м месте
@@ -766,13 +767,17 @@ apply_state() {
     # время держим hard-guard (клиент без сети, но и без утечки).
     if [ "$vpn_active" = "false" ] && [ "$LAST_VPN_ACTIVE" = "true" ] && is_vpn_tether_enabled; then
         VPN_DOWN_COUNT=$((VPN_DOWN_COUNT + 1))
-        if [ $VPN_DOWN_COUNT -lt 3 ] && [ "$FORCE_UPDATE" -eq 0 ]; then
+        # свой VPN выключили кнопкой — это не обрыв, ждать нечего
+        local _off=0
+        [ "$LAST_TUN_INDEX" = "$MYVPN_TABLE" ] && ! myvpn_want && _off=1
+        if [ $_off = 0 ] && [ $VPN_DOWN_COUNT -lt 3 ] && [ "$FORCE_UPDATE" -eq 0 ]; then
             log "VPN down transient (count=$VPN_DOWN_COUNT), держу правила"
             guard_apply hard $tether_ifaces
             warp_vpn_lost
             return 0
         fi
-        log "VPN действительно упал ($VPN_DOWN_COUNT промахов подряд)"
+        if [ $_off = 1 ]; then log "Свой VPN выключен"
+        else log "WARNING: VPN действительно упал ($VPN_DOWN_COUNT промахов подряд)"; fi
     fi
     [ "$vpn_active" = "true" ] && VPN_DOWN_COUNT=0
     # bbr при VPN, напрямую cubic (net.sh). VPN для этого — и tun с адресом без таблицы netd (root-tun: sing-box,
@@ -807,7 +812,7 @@ apply_state() {
            [ "$KILL_SWITCH_STRICT" = "1" ] && [ -n "$tether_ifaces" ]; then
             if [ "$VPN_TETHER_MODE" != "blocked" ] || \
                [ "$tether_ifaces" != "$LAST_TETHER_IFACES" ] || [ "$FORCE_UPDATE" -eq 1 ]; then
-                log "VPN не поднят, режим VPN выбран -> блокирую клиентов (strict kill-switch)"
+                log "WARNING: VPN не поднят, режим VPN выбран -> блокирую клиентов (strict kill-switch)"
                 setup_blocked_rules $tether_ifaces
                 VPN_TETHER_MODE="blocked"
             fi

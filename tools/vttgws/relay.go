@@ -61,7 +61,7 @@ func relayOne(c *net.TCPConn, dev string, mark int) {
 	}
 	defer r.Close()
 	if verbose {
-		log.Printf("RELAY %v -> %v", c.RemoteAddr(), dst)
+		verbosef("RELAY %v -> %v", c.RemoteAddr(), dst)
 	}
 	rc := r.(*net.TCPConn)
 	var wg sync.WaitGroup

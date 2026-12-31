@@ -1,38 +1,38 @@
-# VPN Tether — WebUI модуля отдельным приложением
+# VPN Tether — приложение модуля
 
-Открывает WebUI модуля VPN Tethering Ultra без менеджера KernelSU: на KernelSU,
-Magisk и APatch, Android 8.0+ (в том числе MT6580 с Magisk на Android 8.1, где
-WebUI раньше открыть было негде).
+Управляет модулем VPN Tethering Ultra через root на KernelSU, Magisk и APatch, Android 8.0+. Нужен модуль
+3.31.0-fork4 или новее.
 
-Страница — та же, что в менеджере KernelSU: `/data/adb/modules/vpn-to-hotspot-usb/webroot/index.html`
-установленного модуля. Приложение читает её через root при каждом открытии, поэтому
-после обновления модуля приложение обновлять не нужно.
+| Страница | Что на ней |
+|---|---|
+| VPN | Кнопка, время, скорость и объём, задержка; текущий сервер и раздача |
+| Серверы | Свои серверы и подписки: задержка, «Поделиться» (QR, ссылка, JSON), имя, удаление — сдвигом строки или в меню ⋮. Добавить — вставкой, камерой, картинкой, файлом или ссылкой из другого приложения |
+| Раздача | Через VPN или напрямую, устройства и их блокировка, защита от утечек, скрытие раздачи |
+| Обход | Включение, подбор стратегии для сети, свои сайты, проверка сайта, YouTube, Instagram, QUIC |
+| Ещё | Настройки VPN, DNS, Telegram, WARP и Firefox VPN, сервис и журналы, оформление; «Все настройки модуля» — его WebUI |
+
+В шторку можно добавить плитку «VPN Tether»: включает и выключает VPN.
+
+Все действия — команды `webctl.sh` модуля, настройки — в его `vpn_tether.conf`. Своих серверов, рекламы и сбора данных нет. В журнал
+приложение пишет только предупреждения и ошибки («Ещё → Сервис и журналы → Посмотреть → Приложение»).
 
 ## Установка
 
-1. Поставить APK (артефакт `vpn-tether` из Actions → **build-app**, или собрать самому).
-2. Выдать root:
-   - **KernelSU / APatch** — менеджер → «Суперпользователь» → «VPN Tether» → включить
-     (сами они не спрашивают, без этого приложение пишет «Нет root-доступа»);
-   - **Magisk** — при первом запуске появится окно запроса → «Разрешить».
-3. Открыть «VPN Tether» на лаунчере.
+1. Поставить модуль и перезагрузить телефон.
+2. Поставить APK из релиза (или артефакт `vpn-tether` из Actions → **build-app**). Приложение 1.x с другим ключом подписи сначала удалить.
+3. Дать root: **KernelSU / APatch** — менеджер → «Суперпользователь» → «VPN Tether»; **Magisk** — «Разрешить» в окне запроса.
 
-### MT6580 (Android 8.1, Magisk)
+## Разрешения
 
-```
-adb install VPN_Tether_v1.0.0.apk
-```
+- Камера — только для QR-кода, спрашивается при открытии сканера.
+- Интернет — только для окна входа Mozilla. Ссылки и подписки скачивает модуль.
+- Список приложений — чтобы выбирать их в настройках.
 
-или скопировать APK на телефон и открыть файловым менеджером (разрешить установку
-из этого источника). При первом запуске Magisk спросит root — «Разрешить» (окно
-ждёт 10 с; не успели — «Повторить» в приложении, или выдать в Magisk → «Суперпользователь»).
+## Устройство
 
-WebView на Android 8 обновляется через Play Маркет («Android System WebView»).
-Если страница пустая или кнопки не работают — сначала обновить WebView.
-Без Play Маркета — APK Android System WebView с той же архитектурой (armeabi-v7a у MT6580).
-
-Тост Magisk «получил права суперпользователя» будет один раз при открытии:
-приложение держит один root-шелл, а не запускает `su` на каждую команду.
+`Mod.kt` — связь с модулем (два root-шелла: быстрые команды и долгие), `HomePage`, `ServersPage`, `ModulePages` (раздача и обход), `MorePage`,
+`Widgets` (строки настроек), `Qr.kt` (CameraX и ZXing), `VpnTile`. Старое окно WebUI — `WebUiActivity` с мостом `KsuBridge`: страницу
+`webroot/index.html` оно берёт у установленного модуля.
 
 ## Что умеет мост `ksu`
 
@@ -60,17 +60,15 @@ Mozilla; приложение берёт идентификатор и ключ 
 
 ## Сборка
 
-Нужны JDK 17+ и Android SDK (platform 34). Без библиотек, только Android SDK.
+Нужны JDK 17+ и Android SDK (platform 37).
 
 ```
 cd app
-gradle assembleRelease      # Gradle 8.7
+gradle assembleRelease      # Gradle 9.9.1
 ```
 
-На Windows с JDK из Android Studio:
-`JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"`, в `app/local.properties` —
-`sdk.dir=C:/Users/<имя>/AppData/Local/Android/Sdk`. Если Gradle падает с
-«Unable to establish loopback connection» — `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=C:/tmp`.
+На Windows путь к проекту должен быть без кириллицы: сборщик Android иначе откажется, скопируйте `app/` в другую папку. В `app/local.properties` —
+`sdk.dir=C:/Users/<имя>/AppData/Local/Android/Sdk`.
 
 Подпись release: `app/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`,
 `keyPassword`) или переменные `VT_KEYSTORE`, `VT_KEYSTORE_PASS`, `VT_KEY_ALIAS`
@@ -81,6 +79,6 @@ gradle assembleRelease      # Gradle 8.7
 
 ## Лицензия
 
-GPL-3.0, как модуль. Идеи моста — из менеджера KernelSU и
+GPL-3.0, как модуль. Compose, CameraX и ZXing — Apache-2.0. Идеи моста — из менеджера KernelSU и
 [KsuWebUIStandalone](https://github.com/5ec1cff/KsuWebUIStandalone) (оба GPL-3.0);
 значок — тот же, что в шапке WebUI.

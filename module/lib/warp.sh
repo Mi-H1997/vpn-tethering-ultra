@@ -249,7 +249,7 @@ warp_fx_down() {
 }
 warp_fx_fail() {   # причина пауза_с
     warp_ct_on && { warp_ct_fail "Firefox VPN: $1"; return 0; }
-    [ "$WARP_FX_NOTE" = "$1" ] || log "WARP: к своему серверу ($WARP_CHAIN) через Firefox VPN не выйти — $1; повтор через $2 с"
+    [ "$WARP_FX_NOTE" = "$1" ] || log "WARNING: WARP: к своему серверу ($WARP_CHAIN) через Firefox VPN не выйти — $1; повтор через $2 с"
     WARP_FX_NOTE="$1"
     warp_fx_down
     WARP_RETRY_TS=$(( $(date +%s) + $2 )); warp_set_state fail "Firefox VPN: $1"
@@ -821,7 +821,7 @@ warp_start() {   # имя конфига
     while [ $i -lt 100 ] && [ ! -S "$WARP_SOCK_DIR/$WARP_IF.sock" ]; do sleep 0.1; i=$((i + 1)); done
     if [ ! -S "$WARP_SOCK_DIR/$WARP_IF.sock" ]; then
         # не вина конфига — в «плохие» не ставим, повтор через минуту
-        log "WARP: amneziawg-go не запустился за 10 с ($(tail -1 "$WARP_RUN.log" 2>/dev/null | cut -c1-120))"
+        log "WARNING: WARP: amneziawg-go не запустился за 10 с ($(tail -1 "$WARP_RUN.log" 2>/dev/null | cut -c1-120))"
         warp_down; WARP_RETRY_TS=$(( $(date +%s) + 60 )); warp_set_state fail "amneziawg-go не запустился"
         return 1
     fi
@@ -850,7 +850,7 @@ warp_start() {   # имя конфига
     "$AWG_BIN" setconf "$WARP_IF" "$WARP_DIR/.run.wg" >> "$WARP_RUN.log" 2>&1; rc=$?
     rm -f "$WARP_DIR/.run.wg"
     if [ $rc != 0 ]; then
-        log "WARP: $n — не запустился (awg setconf: $(tail -2 "$WARP_RUN.log" 2>/dev/null | tr '\n' ' ' | cut -c1-160))"
+        log "WARNING: WARP: $n — не запустился (awg setconf: $(tail -2 "$WARP_RUN.log" 2>/dev/null | tr '\n' ' ' | cut -c1-160))"
         # Имя Endpoint не находится (bionic: «No address associated with
         # hostname»). У WARP имя подставлено адресом выше, так что это свой
         # сервер или шаблон (server.example.com из zip AmneziaVPN, 27.10):
@@ -962,7 +962,7 @@ warp_mq_register() {
     if [ "$WARP_MQ_REG_TS" -gt 0 ]; then
         [ $((now - WARP_MQ_REG_TS)) -lt 60 ] && return 1
         e=$(grep -v '^[[:space:]]*$' "$WARP_MQ_DIR/reg.log" 2>/dev/null | tail -1 | cut -c1-160)
-        log "WARP: MASQUE — аккаунт не создался (${e:-нет ответа за минуту})"
+        log "WARNING: WARP: MASQUE — аккаунт не создался (${e:-нет ответа за минуту})"
         WARP_MQ_REG_TS=0
         # сначала новый адрес API, потом прежний, и он же ещё раз: обход уже сменил приём (circular, zapret2_args); потом —
         # пауза WARP_RETRY_SECS
@@ -1152,7 +1152,7 @@ warp_rx_busy() {   # rx_bytes интерфейса до проверки
     # промахов подряд дело не дошло бы; в журнал — один раз за такую полосу
     if [ $(( $(date +%s) - WARP_BUSY_TS )) -ge "$WARP_BUSY_MAX" ]; then
         [ "$WARP_BUSY_OVER" = 1 ] || \
-            log "WARP: $WARP_CUR — проверка не отвечает $((WARP_BUSY_MAX / 60)) мин подряд, хотя данные идут — считаю промахами"
+            log "WARNING: WARP: $WARP_CUR — проверка не отвечает $((WARP_BUSY_MAX / 60)) мин подряд, хотя данные идут — считаю промахами"
         WARP_BUSY_OVER=1
         return 1
     fi
@@ -1317,7 +1317,7 @@ warp_ensure() {
                [ "$WARP_ENSURE_BUSY" = 1 ] || log "WARP: конфиги создам позже — ${r#ERR } (повтор каждые 30 с)"
                WARP_ENSURE_BUSY=1; WARP_ENSURE_DONE=0; WARP_ENSURE_AT=$(( $(date +%s) + 30 )) ;;
             *) WARP_ENSURE_BUSY=0
-               log "WARP: не удалось создать конфиги — $r (повтор через $((WARP_ENSURE_WAIT / 60)) мин)"
+               log "WARNING: WARP: не удалось создать конфиги — $r (повтор через $((WARP_ENSURE_WAIT / 60)) мин)"
                # Cloudflare стабильно не отвечает — не дёргать nfqws и правила
                # каждые 5 минут: пауза растёт вдвое, до часа
                WARP_ENSURE_DONE=0; WARP_ENSURE_AT=$(( $(date +%s) + WARP_ENSURE_WAIT ))
@@ -1436,42 +1436,42 @@ warp_reconcile() {
             if ! n=$(warp_pick); then
                 if [ "$WARP_MQ_RU" = 1 ]; then
                     # AmneziaWG вместо MASQUE не поднялся ни один — российская площадка лучше, чем без WARP
-                    log "WARP: AmneziaWG не поднялся — обратно MASQUE (российская площадка)"
+                    log "WARNING: WARP: AmneziaWG не поднялся — обратно MASQUE (российская площадка)"
                     WARP_MQ_RU=2; WARP_BAD=""; WARP_EP_FULL=0
                     return 0
                 elif [ -z "$(warp_conf_names)" ]; then
                     [ "$WARP_NOTE" = "нет конфигов" ] || log "WARP: нет конфигов — создайте или импортируйте в WebUI"
                     warp_set_state fail "нет конфигов"
                 elif [ "$WARP_MQ_FB" = 1 ]; then
-                    log "WARP: и MASQUE не поднялся — через $((WARP_RETRY_SECS / 60)) мин снова AmneziaWG"
+                    log "WARNING: WARP: и MASQUE не поднялся — через $((WARP_RETRY_SECS / 60)) мин снова AmneziaWG"
                     WARP_MQ_FB=0; WARP_MQ_RU=0
                     warp_set_state fail "не поднялся"
                 elif warp_mq_on; then
                     # MASQUE — один: не ждать 5 мин, как после круга конфигов; в журнал — один раз. Раньше «Не менять
                     # сервер»: та ветка писала бы имя конфига AmneziaWG (ревью 28.11)
-                    [ "$WARP_NOTE" = "не поднялся" ] || log "WARP: MASQUE не поднялся — повтор каждую минуту"
+                    [ "$WARP_NOTE" = "не поднялся" ] || log "WARNING: WARP: MASQUE не поднялся — повтор каждую минуту"
                     warp_set_state fail "не поднялся"
                     WARP_BAD=""; WARP_RETRY_TS=$((now + 60))
                     return 0
                 elif warp_fx_on; then
-                    [ "$WARP_NOTE" = "не поднялся" ] || log "WARP: $WARP_CHAIN через Firefox VPN не поднялся — повтор каждые 30 с"
+                    [ "$WARP_NOTE" = "не поднялся" ] || log "WARNING: WARP: $WARP_CHAIN через Firefox VPN не поднялся — повтор каждые 30 с"
                     warp_fx_down   # у сервера мог смениться адрес: имя разрешается при запуске vtfox
                     warp_set_state fail "не поднялся"
                     WARP_BAD=""; WARP_RETRY_TS=$((now + 30))
                     return 0
                 elif n=$(warp_stick_name); then
                     # «Не менять сервер»: тот же через 30 с, не через 5 мин; в журнал — один раз
-                    [ "$WARP_NOTE" = "не поднялся" ] || log "WARP: $n не поднялся — «Не менять сервер»: пробую его же каждые 30 с"
+                    [ "$WARP_NOTE" = "не поднялся" ] || log "WARNING: WARP: $n не поднялся — «Не менять сервер»: пробую его же каждые 30 с"
                     warp_set_state fail "не поднялся"
                     WARP_BAD=""; WARP_EP_FULL=0; WARP_RETRY_TS=$((now + 30))
                     return 0
                 elif warp_mq_fb_ok; then
                     # до другой сети, смены настроек WARP или перезапуска; WARP_MQ_RU=2: российская площадка тут лучше, чем без WARP
-                    log "WARP: ни один конфиг AmneziaWG не поднялся — на этой сети пробую MASQUE"
+                    log "WARNING: WARP: ни один конфиг AmneziaWG не поднялся — на этой сети пробую MASQUE"
                     WARP_MQ_FB=1; WARP_MQ_RU=2; WARP_MQ_IDX=0; WARP_BAD=""; WARP_EP_FULL=0
                     return 0
                 else
-                    log "WARP: ни один конфиг не поднялся — повтор через $((WARP_RETRY_SECS / 60)) мин"
+                    log "WARNING: WARP: ни один конфиг не поднялся — повтор через $((WARP_RETRY_SECS / 60)) мин"
                     warp_set_state fail "не поднялся"
                 fi
                 WARP_BAD=""; WARP_EP_FULL=0; WARP_RETRY_TS=$((now + WARP_RETRY_SECS))
@@ -1623,7 +1623,7 @@ warp_reconcile() {
             # процесс умер (или интерфейс снесли) — сразу на перезапуск, без проверок
             if { [ -n "$WARP_PID" ] && ! kill -0 "$WARP_PID" 2>/dev/null; } || [ ! -d /sys/class/net/$WARP_IF ]; then
                 n=$(tail -1 "$WARP_RUN.log" 2>/dev/null | cut -c1-120)
-                log "WARP: туннель пропал${n:+ ($n)}, перезапуск"
+                log "WARNING: WARP: туннель пропал${n:+ ($n)}, перезапуск"
                 # второй раз подряд падает сразу после подъёма — не крутить
                 # его по кругу каждые 2 с (одно падение — просто перезапуск)
                 if [ $((now - WARP_TS)) -lt 60 ]; then
@@ -1749,10 +1749,10 @@ warp_reconcile() {
                 WARP_FAILS=$((WARP_FAILS + 1))
                 WARP_CHECK_TS=$((now - WARP_CHECK_SECS + 10))
                 if [ $WARP_FAILS -ge 3 ]; then
-                    log "WARP: $WARP_CUR не отвечает, у оператора белые списки — снимаю, повтор через $WARP_WL_RETRY с"
+                    log "WARNING: WARP: $WARP_CUR не отвечает, у оператора белые списки — снимаю, повтор через $WARP_WL_RETRY с"
                     warp_down; WARP_RETRY_TS=$(( $(date +%s) + WARP_WL_RETRY )); warp_set_state fail "белые списки"
                 else
-                    log "WARP: $WARP_CUR не отвечает ($WARP_FAILS/3)"
+                    log "WARNING: WARP: $WARP_CUR не отвечает ($WARP_FAILS/3)"
                 fi
             elif ! warp_uplink; then
                 # мимо туннеля тоже тишина — конфиг не виноват: держим его,
@@ -1767,7 +1767,7 @@ warp_reconcile() {
                 WARP_FAILS=$((WARP_FAILS + 1))
                 # после сбоя — проверять чаще: 3 подряд ≈ полминуты
                 WARP_CHECK_TS=$((now - WARP_CHECK_SECS + 10))
-                log "WARP: $WARP_CUR не отвечает ($WARP_FAILS/3)"
+                log "WARNING: WARP: $WARP_CUR не отвечает ($WARP_FAILS/3)"
                 if [ "$WARP_CT_STEP" -ge 2 ]; then
                     [ "$WARP_CT_STEP" = 2 ] && WARP_CHECK_TS=0   # переход на прямой путь: молчит — скорее обратно
                     # заново через Firefox VPN; сменить порт на ходу нельзя — второй переезд соединение не переживает
@@ -2829,7 +2829,7 @@ warp_td_on() {   # причина: tcp | wl
     if [ "$1" = wl ]; then
         log "WARP: белые списки оператора (Яндекс открывается, четыре зарубежных адреса — нет, 2 проверки подряд), WARP жив — весь трафик телефона и раздачи и DoH — через WARP, обход и Firefox VPN на паузе$([ "$WARP_WL" = 2 ] && echo '; держу до смены сети')"
     else
-        log "WARP: TCP напрямую не работает (Яндекс и четыре зарубежных адреса молчат 2 проверки подряд), WARP жив — весь трафик телефона и раздачи и DoH — через WARP, обход и Firefox VPN на паузе"
+        log "WARNING: WARP: TCP напрямую не работает (Яндекс и четыре зарубежных адреса молчат 2 проверки подряд), WARP жив — весь трафик телефона и раздачи и DoH — через WARP, обход и Firefox VPN на паузе"
     fi
     # правила — сейчас, до перезапуска dnsproxy: иначе его первые соединения ушли бы мимо
     [ "$WARP_RT_ON" = 1 ] && warp_routes_reconcile
@@ -2886,7 +2886,7 @@ warp_td_check() {
         # ожил Яндекс, зарубежные молчат — это белые списки: при WARP_WL≥1 только сменить причину
         if [ "$WARP_TD_WHY" = tcp ] && [ "$WARP_TD_Y" = 1 ] && [ "$WARP_TD_F" = 0 ] && [ "$WARP_WL" != 0 ]; then
             WARP_TD_WHY=wl; WARP_TD_OKS=0
-            log "WARP: напрямую открылся Яндекс, зарубежные адреса молчат — похоже на белые списки, всё остаётся через WARP$([ "$WARP_WL" = 2 ] && echo '; держу до смены сети')"
+            log "WARNING: WARP: напрямую открылся Яндекс, зарубежные адреса молчат — похоже на белые списки, всё остаётся через WARP$([ "$WARP_WL" = 2 ] && echo '; держу до смены сети')"
             phone_status_refresh
             return 0
         fi
@@ -3009,8 +3009,8 @@ warp_block_set() {   # 0 | 1 | 2
     if [ "$l" = 2 ]; then warp_block_rule $WARP_BLK_PREF_CH; else $ip rule del fwmark $WARP_MARK/$WARP_MARK prohibit pref $WARP_BLK_PREF_CH 2>/dev/null; fi
     case "$l" in
         0) case "$WARP_BLK_LVL" in 1|2) log "WARP: блок снят — без выхода то, что идёт в WARP, идёт напрямую" ;; esac ;;
-        1) log "WARP: блок — WARP не работает, и то, что идёт в WARP, не пускаю напрямую (WARP_STRICT=1)" ;;
-        2) log "WARP: блок — только через свой сервер ($WARP_CHAIN): не отвечает он или WARP — не пускаю (WARP_STRICT=2)" ;;
+        1) log "WARNING: WARP: блок — WARP не работает, и то, что идёт в WARP, не пускаю напрямую (WARP_STRICT=1)" ;;
+        2) log "WARNING: WARP: блок — только через свой сервер ($WARP_CHAIN): не отвечает он или WARP — не пускаю (WARP_STRICT=2)" ;;
     esac
     WARP_BLK_LVL=$l
     phone_status_refresh
@@ -3119,7 +3119,7 @@ warp_chain_fail() {   # заметка — в журнал один раз, по
     case "$WARP_CH_QUICK" in 0) w=$WARP_CH_FIRST ;; 1) w=$WARP_CH_SECOND ;; esac
     if [ "$w" -lt 60 ]; then wt="$w с"; else wt="$((w / 60)) мин"; fi
     # при WARP_STRICT=2 без своего сервера WARP закрыт (правило WARP_BLK_PREF_CH), кроме «мимо своего сервера»
-    [ "$WARP_CH_NOTE" = "$1" ] || log "WARP: свой сервер после WARP ($WARP_CHAIN) — $1; $([ "$WARP_STRICT" = 2 ] && echo 'что идёт в WARP, не пускаю (WARP_STRICT=2)' || echo 'что идёт в WARP, идёт через WARP'), повтор через $wt"
+    [ "$WARP_CH_NOTE" = "$1" ] || log "WARNING: WARP: свой сервер после WARP ($WARP_CHAIN) — $1; $([ "$WARP_STRICT" = 2 ] && echo 'что идёт в WARP, не пускаю (WARP_STRICT=2)' || echo 'что идёт в WARP, идёт через WARP'), повтор через $wt"
     WARP_CH_STATE=fail; WARP_CH_NOTE="$1"; WARP_CH_RETRY_TS=$(( $(date +%s) + w ))
     if [ "$WARP_CH_QUICK" -ge 2 ]; then
         WARP_CH_WAIT=$((WARP_CH_WAIT * 2)); [ "$WARP_CH_WAIT" -gt 1800 ] && WARP_CH_WAIT=1800
@@ -3242,7 +3242,7 @@ warp_shape_sync() {   # каждый круг; без изменений — н�
         want=""; read -r want 2>/dev/null < /sys/class/net/$i/ifindex
         [ "$want" = "$n" ] || return 0
         WARP_SHAPE_BAD=1
-        log "WARP: потолок отдачи не поставить — ядро не умеет htb или fq_codel; без него"
+        log "WARNING: WARP: потолок отдачи не поставить — ядро не умеет htb или fq_codel; без него"
     fi
 }
 
@@ -3320,7 +3320,7 @@ warp_chain_reconcile() {
         [ "$WARP_CH_STATE" = up ] && warp_chain_down "WARP не Cloudflare"
         n="только поверх WARP Cloudflare, а сейчас поднят $WARP_CUR"
         if [ "$WARP_CH_NOTE" != "$n" ]; then
-            log "WARP: свой сервер после WARP ($WARP_CHAIN) — $n: не запускаю"
+            log "WARNING: WARP: свой сервер после WARP ($WARP_CHAIN) — $n: не запускаю"
             WARP_CH_NOTE="$n"; WARP_CH_STATE=fail; WARP_CH_RETRY_TS=0
             phone_status_refresh
         fi
@@ -3381,7 +3381,7 @@ warp_chain_reconcile() {
             else
                 WARP_CH_FAILS=$((WARP_CH_FAILS + 1))
                 WARP_CH_CHECK_TS=$(( $(date +%s) - WARP_CHECK_SECS + 10 ))
-                log "WARP: свой сервер после WARP ($WARP_CHAIN) не отвечает ($WARP_CH_FAILS/3)"
+                log "WARNING: WARP: свой сервер после WARP ($WARP_CHAIN) не отвечает ($WARP_CH_FAILS/3)"
                 if [ $WARP_CH_FAILS -ge 3 ]; then warp_chain_down "не отвечает"; warp_chain_fail "не отвечал 3 проверки подряд"; fi
             fi ;;
     esac
