@@ -20,6 +20,8 @@ $A push "$X/dnsproxy" $M/bin/dnsproxy-arm64 >/dev/null
 $A push "$X/nfqws2" $M/bin/nfqws2-arm64 >/dev/null
 $A push "$X/vtgid" $M/bin/vtgid-arm64 >/dev/null
 $A push "$X/conntrack" $M/bin/conntrack-arm64 >/dev/null
+# vttgws: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o <папка>/vttgws ./tools/vttgws
+[ -f "$X/vttgws" ] && $A push "$X/vttgws" $M/bin/vttgws-arm64 >/dev/null
 # x86_64 демон ищет vtgid-arm (uname -m не aarch64)
 $A shell "chmod 755 /data/adb/magisk/busybox $M/bin/*-arm64; cp $M/bin/vtgid-arm64 $M/bin/vtgid-arm; cp $M/bin/curl /data/local/tmp/curl; chmod 755 /data/local/tmp/curl"
 for f in tether_up.sh tether_on.sh tether_down.sh cl.sh ctest.sh ptest.sh mon.sh restart.sh; do

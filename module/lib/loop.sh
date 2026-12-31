@@ -450,6 +450,7 @@ cleanup_on_exit() {
     warp_down "выход"
     warp_fx_down
     opera_down quiet
+    tgws_down quiet
     ru_off
     adg_apps_sync off
     # в конце: zapret_down -> phone_status_refresh -> update_status писал
@@ -575,6 +576,7 @@ monitor_loop() {
         warp_shape_sync # потолок отдачи — на туннель, что поднят сейчас
         warp_tg_silent  # AWG: молчащие соединения Telegram (Cloudflare принял за любой адрес)
         opera_reconcile
+        tgws_reconcile  # Telegram напрямую через веб-фронтенд
         vpn_early && continue
         ru_reconcile    # «российские сайты напрямую»: цепочка сетей больше не нужна — снять
         adg_apps_sync   # приложения WARP/Firefox VPN и «мимо обхода» — мимо AdGuard
