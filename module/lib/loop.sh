@@ -39,7 +39,7 @@ handle_change() {
     [ "$FORCE_UPDATE" -eq 0 ] && [ -z "$ack_token" ] && [ $((now - LAST_HANDLE_TS)) -lt $DEBOUNCE_SECS ] && { _NEED_UPDATE=1; return 0; }
 
     LAST_HANDLE_TS=$now
-    IP_RULE_CACHE=$($ip rule show 2>/dev/null)
+    IP_RULE_CACHE=$(ip_rule_dump) || IP_RULE_CACHE=""
 
     # свой VPN включили при работающем VPN-приложении — туннель раздачи теперь он (и обратно: выключили — ссылки нет)
     # и обратно: свой VPN включён, но tun77 без адреса — может, VPN-приложение уже работает (detect_tun_name)

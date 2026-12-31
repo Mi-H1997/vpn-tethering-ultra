@@ -808,6 +808,11 @@
 #     (Windows такие адреса не принимает: ERR_ADDRESS_UNREACHABLE). Проверка — vttgws dnsq, раз на туннель.
 #   - dnsproxy раздачи при VPN — без AAAA (--ipv6-disabled): IPv6 раздачи там закрыт.
 #   Стенд: sing-box fakeip 244.0.0.0/8 — через 6 с DoH, HTTPS 204; снятое правило вернулось без Full cleanup.
+# v3.31.0-fork6 (форк Mi-H1997, 31.12) — USB-раздача на миг пропадает (лог Nothing A065 19:10: rndis0, и через Incy, и
+#   через свой VPN): каждый раз «WATCHDOG: ip rule ... пропало» + tether=[] transient и полная пересборка со сбросом
+#   соединений ПК, по 2–3 подряд. Теперь сторож ждёт: правило ядро держит «[detached]» и возвращает само, устройства без
+#   адреса пропускаем. ip rule show — ip_rule_dump: неполный или с ошибкой дамп читаем заново, по нему не решаем.
+#   Стенд: wlan1 удалён и создан заново — ни пересборки, ни сброса, HTTPS 204.
 # ============================================================================
 # ============================================================================
 
@@ -2209,7 +2214,7 @@ trap 'cleanup_on_exit' TERM INT
 # Прошлый лог не затираем: после ребута он — единственный след того, что
 # случилось (20.10 так потеряли "iif netd|wlan2")
 [ -s "$LOG_FILE" ] && mv -f "$LOG_FILE" "$LOG_FILE.prev" 2>/dev/null
-echo "=== VPN Tether v3.31.0-fork5 Started $(date) ===" > "$LOG_FILE"
+echo "=== VPN Tether v3.31.0-fork6 Started $(date) ===" > "$LOG_FILE"
 
 log "Daemon started with PID $$"
 # googlevideo.com напрямую — только через обход: до запуска nfqws DROP (YT_HOLD_MAX, снимает yt_hold_check)

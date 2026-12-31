@@ -170,7 +170,7 @@ detect_tun_name() {
 # уходит в tun0, и wlan0 (клиент Wi-Fi) принимался за раздачу.
 # ----------------------------------------------------------------------------
 ip_rules() {   # кэш на проход handle_change (там же и сбрасывается)
-    if [ -n "$IP_RULE_CACHE" ]; then printf '%s\n' "$IP_RULE_CACHE"; else $ip rule show 2>/dev/null; fi
+    if [ -n "$IP_RULE_CACHE" ]; then printf '%s\n' "$IP_RULE_CACHE"; else ip_rule_dump; fi
 }
 
 netd_tether_pairs() {
@@ -423,7 +423,7 @@ get_vpn_dns() {
 }
 
 get_tun_fwmark() {
-    $ip rule show 2>/dev/null | awk -v tun="$TUN_NAME" '
+    ip_rule_dump | awk -v tun="$TUN_NAME" '
         $0 ~ "lookup " tun {
             for(i=1; i<=NF; i++) {
                 if ($i == "fwmark") {

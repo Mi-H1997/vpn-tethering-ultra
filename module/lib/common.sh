@@ -303,6 +303,23 @@ pkg_with_clones() {
     done
 }
 
+# ip rule show целиком. Меняет кто-то правила во время чтения (netd после нашей пересборки, VPN-клиент) — ядро прерывает
+# дамп: iproute2 пишет «Dump was interrupted» и выходит не с 0, а вывод обрывается. 31.12 (Nothing A065, лог 19:10) так
+# каждые 5–15 с после пересборки «пропадали» и правило раздачи (WATCHDOG — снова полная пересборка со сбросом соединений
+# ПК), и сама раздача (tether=[] transient): петля и обрывы у ПК — и через Incy, и через свой VPN. Неполный — читаем заново
+ip_rule_dump() {
+    local out n=0
+    while [ $n -lt 5 ]; do
+        if out=$($ip rule show 2>/dev/null); then
+            case "$out" in *"lookup local"*) printf '%s\n' "$out"; return 0 ;; esac
+        fi
+        n=$((n + 1))
+        sleep 0.2
+    done
+    printf '%s\n' "$out"
+    return 1
+}
+
 save_rule() { printf '%s\n' "$*" >> "$RULES_FILE"; }
 clear_rules_file() { rm -f "$RULES_FILE"; touch "$RULES_FILE"; }
 

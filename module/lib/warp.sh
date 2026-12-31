@@ -3353,7 +3353,7 @@ warp_chain_reconcile() {
             [ $((now - WARP_CH_CHECK_TS)) -lt $WARP_CHECK_SECS ] && return 0
             WARP_CH_CHECK_TS=$now
             # netd мог перетряхнуть правила
-            $ip rule show 2>/dev/null | grep -q "^$WARP_CH_MARK_PREF:" || \
+            ip_rule_dump | grep -q "^$WARP_CH_MARK_PREF:" || \
                 { warp_chain_skip_set; $ip rule add fwmark $WARP_MARK/$WARP_MARK lookup $WARP_CH_TABLE pref $WARP_CH_MARK_PREF 2>/dev/null; }
             # WARP сам не отвечает (нет сети, метро) — цепочке внутри него ответить нечем: проба ничего не скажет и стоила
             # бы до 14 с цикла демона; промах не считаем, следующая — через 10 с (ревью 25.11)

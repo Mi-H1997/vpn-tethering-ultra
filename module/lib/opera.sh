@@ -506,7 +506,7 @@ opera_rules_on() {
 
     # помеченное — доставить локально (в TPROXY)
     $ip route replace local 0.0.0.0/0 dev lo table "$OPERA_TABLE" 2>/dev/null || return 1
-    $ip rule show 2>/dev/null | grep -q "^$OPERA_PREF:.*lookup $OPERA_TABLE" || \
+    ip_rule_dump | grep -q "^$OPERA_PREF:.*lookup $OPERA_TABLE" || \
         $ip rule add fwmark "$OPERA_MARK/$OPERA_MARK" lookup "$OPERA_TABLE" pref "$OPERA_PREF" 2>/dev/null || return 1
     return 0
 }
@@ -521,7 +521,7 @@ opera_rules_ok() {
         $ip6tables -C OUTPUT -j "$CHAIN_OPERA_V6" 2>/dev/null || return 1
         $ip6tables -C FORWARD -j "$CHAIN_OPERA_V6F" 2>/dev/null || return 1
     fi
-    $ip rule show 2>/dev/null | grep -q "^$OPERA_PREF:.*lookup $OPERA_TABLE" || return 1
+    ip_rule_dump | grep -q "^$OPERA_PREF:.*lookup $OPERA_TABLE" || return 1
     $ip route show table "$OPERA_TABLE" 2>/dev/null | grep -q . || return 1
 }
 
