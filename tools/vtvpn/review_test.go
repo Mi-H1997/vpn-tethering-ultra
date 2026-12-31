@@ -216,3 +216,10 @@ func TestReviewInstallFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedUIDOnce(t *testing.T) {
+	got := uniqInts([]int{10095, 10105, 10095, 10095, 10105})
+	if len(got) != 2 || got[0] != 10095 || got[1] != 10105 {
+		t.Fatalf("повтор uid дал бы одинаковые правила: %v", got)
+	}
+}

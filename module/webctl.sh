@@ -105,12 +105,14 @@ conf_put() (
     tmp="" lock="$CONF.lock" held=""
     trap '[ -z "$tmp" ] || rm -f "$tmp"; [ -z "$held" ] || rmdir "$held"' EXIT
     trap 'exit 1' HUP INT TERM
+    # 8>&9, а не «flock 9»: sh в Android (mksh) не отдаёт программам дескрипторы больше 2, открытые через exec, — flock
+    # отвечал «Bad file descriptor», и не сохранялась ни одна настройка. Замок общий у 8 и 9, держит его 9
     if command -v flock >/dev/null 2>&1; then
         exec 9>>"$lock" || exit 1
-        flock 9 || exit 1
+        flock 8 8>&9 || exit 1
     elif [ -x "$BB" ] && "$BB" --list 2>/dev/null | grep -qx flock; then
         exec 9>>"$lock" || exit 1
-        "$BB" flock 9 || exit 1
+        "$BB" flock 8 8>&9 || exit 1
     else
         # Сборки без flock: не зависаем при занятом замке.
         n=0

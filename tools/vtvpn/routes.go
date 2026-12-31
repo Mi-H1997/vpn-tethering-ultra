@@ -36,7 +36,7 @@ func ruleSet(c Conf, v6 bool) []string {
 		}
 		// protectedFromVpn: сокеты, которым система или VPN-приложение разрешили идти мимо VPN (проверка сети, свой туннель другого клиента)
 		add(6, "fwmark 0x20000/0x20000 "+pass)
-		uids := appUIDs(c["MYVPN_APPS"])
+		uids := uniqInts(appUIDs(c["MYVPN_APPS"]))
 		if c["MYVPN_APPS_MODE"] == "only" {
 			for _, u := range uids {
 				add(8, fmt.Sprintf("iif lo uidrange %d-%d %s", u, u, tbl))
@@ -50,6 +50,20 @@ func ruleSet(c Conf, v6 bool) []string {
 	}
 	r = append(r, "pref "+strconv.Itoa(prefEnd)+" nop")
 	return r
+}
+
+// uniqInts — у приложений с общим uid (sharedUserId) правило одно: второе такое же ядро отвергает («File exists»),
+// и туннель не поднимался бы
+func uniqInts(in []int) []int {
+	seen := make(map[int]bool)
+	var out []int
+	for _, v := range in {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // ip rule show переставляет селекторы, добавляет from all и сокращает /32.

@@ -68,9 +68,13 @@ func validate(list []Server) error {
 		}
 	}
 	c := loadConf()
-	for tries := 0; len(work) > 0; tries++ {
-		if tries >= 40 {
-			return errors.New("слишком много ошибок при проверке серверов")
+	// Каждый проход убирает один негодный сервер. В больших подписках их бывают десятки — это не повод отказать всей подписке:
+	// не успели за минуту — остальные остаются непроверенными
+	end := time.Now().Add(time.Minute)
+	for len(work) > 0 {
+		if time.Now().After(end) {
+			logf("WARNING", "проверка серверов: за минуту не успели, без проверки %d", len(work))
+			break
 		}
 		f := filepath.Join(dataDir, "check-"+randHex(3)+".json")
 		cfg := pingConfig(work, c, "1.1.1.1", 39077, "x")
