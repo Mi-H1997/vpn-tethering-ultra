@@ -102,52 +102,6 @@ func tunDelete() { ipcmd("link del dev " + tunIf) }
 
 func hasV6() bool { _, err := os.Stat("/proc/net/if_inet6"); return err == nil }
 
-// ---- ip rule. Приоритеты 2800–2899: раньше WARP (2969–2981), Firefox VPN (2990), раздачи (3000) и всех правил netd (от 10000)
-
-const prefLo, prefEnd = 2800, 2899
-
-var lan4 = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32"}
-var lan6 = []string{"fc00::/7", "fe80::/10", "ff00::/8"}
-
-func ruleSet(c Conf, v6 bool) []string {
-	var r []string
-	add := func(p int, s string) { r = append(r, fmt.Sprintf("%s pref %d", s, prefLo+p)) }
-	pass := "goto " + strconv.Itoa(prefEnd)
-	tbl := "lookup " + strconv.Itoa(tunTable)
-	add(0, fmt.Sprintf("fwmark 0x%x/0x%x %s", coreMark, coreMark, pass))
-	add(1, "oif "+tunIf+" "+tbl)
-	if !v6 {
-		add(2, "to 172.31.77.0/30 "+tbl)
-	}
-	if c.on("MYVPN_PHONE") {
-		add(3, fmt.Sprintf("fwmark 0x%x/0x%x %s", dnsMark, dnsMark, tbl))
-		lan := lan4
-		if v6 {
-			lan = lan6
-		}
-		// DNS over TLS резолвера Android (uid 1051): в туннель и к серверу в локальной сети не пускаем мимо
-		add(4, "iif lo uidrange 1051-1051 "+tbl)
-		for _, n := range lan {
-			add(5, "to "+n+" "+pass)
-		}
-		// protectedFromVpn: сокеты, которым система или VPN-приложение разрешили идти мимо VPN (проверка сети, свой туннель другого клиента)
-		add(6, "fwmark 0x20000/0x20000 "+pass)
-		uids := appUIDs(c["MYVPN_APPS"])
-		if c["MYVPN_APPS_MODE"] == "only" {
-			for _, u := range uids {
-				add(8, fmt.Sprintf("iif lo uidrange %d-%d %s", u, u, tbl))
-			}
-		} else {
-			for _, u := range uids {
-				add(7, fmt.Sprintf("iif lo uidrange %d-%d %s", u, u, pass))
-			}
-			add(8, "iif lo "+tbl)
-		}
-	}
-	r = append(r, "pref "+strconv.Itoa(prefEnd)+" nop")
-	return r
-}
-
 func appUIDs(pkgs string) []int {
 	var out []int
 	for _, p := range strings.Fields(pkgs) {
@@ -176,15 +130,23 @@ func coreRule6Clear() {
 
 func rulesCount(fam string) int { return len(prefRe.FindAllString(ipOut(fam+" rule show"), -1)) }
 
-func rulesClear(fam string) {
+func rulesClear(fam string, keepGuard bool) {
 	for i := 0; i < 5; i++ {
 		m := prefRe.FindAllStringSubmatch(ipOut(fam+" rule show"), -1)
 		if len(m) == 0 {
 			return
 		}
 		// с конца: сначала правило «в туннель», «мимо» — после него
+		changed := false
 		for j := len(m) - 1; j >= 0; j-- {
+			if keepGuard && m[j][1] == guardPref {
+				continue
+			}
+			changed = true
 			ipcmd(fam + " rule del pref " + m[j][1])
+		}
+		if !changed {
+			return
 		}
 	}
 }
@@ -196,44 +158,9 @@ func families() []string {
 	return []string{"-4"}
 }
 
-// routesSet — маршрут в туннель. hold — пока устройство пересоздаётся: отказ, а не выход мимо. Держать «unreachable» и при живом
-// туннеле нельзя: он отбил бы и сокеты, привязанные к wlan0 или rmnet (проверки модуля, DHCP), — им нужна следующая таблица
-func routesSet(hold bool) {
-	for _, f := range families() {
-		t := " table " + strconv.Itoa(tunTable)
-		if hold {
-			ipcmd(f + " route replace unreachable default metric 9999" + t)
-			continue
-		}
-		ipcmd(f + " route replace default dev " + tunIf + " metric 1" + t)
-		if strings.Contains(ipOut(f+" route show"+t), "unreachable") {
-			ipcmd(f + " route del unreachable default metric 9999" + t)
-		}
-	}
-}
-
-func rulesInstall(c Conf) (want map[string]int, warn []string) {
-	want = map[string]int{}
-	routesSet(false)
-	for _, f := range families() {
-		rulesClear(f)
-		n := 0
-		for _, r := range ruleSet(c, f == "-6") {
-			if err := ipcmd(f + " rule add " + r); err != nil {
-				warn = append(warn, err.Error())
-			} else {
-				n++
-			}
-		}
-		want[f] = n
-	}
-	fwInstall(c.on("MYVPN_PHONE"))
-	return
-}
-
 func rulesRemove() {
 	for _, f := range families() {
-		rulesClear(f)
+		rulesClear(f, false)
 		ipcmd(f + " route flush table " + strconv.Itoa(tunTable))
 	}
 	if hasV6() {

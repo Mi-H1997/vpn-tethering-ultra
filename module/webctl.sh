@@ -99,13 +99,37 @@ doh_ip() {   # имя таймаут
 }
 
 # KEY VALUE в vpn_tether.conf, значение уже проверено
-conf_put() {
-    [ -f "$CONF" ] || { : > "$CONF"; chmod 600 "$CONF"; }
-    # Первая строка с этим ключом (рабочая или закомментированная
-    # подсказка) становится КЛЮЧ=значение, остальные рабочие —
-    # комментируются. Значение идёт через ENVIRON: awk его не разбирает.
-    K="$1" V="$2" awk '
-        BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"]; done = 0 }
+# Весь цикл чтения и записи под одним замком. Отдельный процесс для trap и umask.
+conf_put() (
+    umask 077
+    tmp="" lock="$CONF.lock" held=""
+    trap '[ -z "$tmp" ] || rm -f "$tmp"; [ -z "$held" ] || rmdir "$held"' EXIT
+    trap 'exit 1' HUP INT TERM
+    if command -v flock >/dev/null 2>&1; then
+        exec 9>>"$lock" || exit 1
+        flock 9 || exit 1
+    elif [ -x "$BB" ] && "$BB" --list 2>/dev/null | grep -qx flock; then
+        exec 9>>"$lock" || exit 1
+        "$BB" flock 9 || exit 1
+    else
+        # Сборки без flock: не зависаем при занятом замке.
+        n=0
+        until mkdir "$lock.d" 2>/dev/null; do
+            n=$((n + 1)); [ "$n" -lt 100 ] || exit 1
+            sleep 0.05
+        done
+        held="$lock.d"
+    fi
+    src="$CONF"
+    if [ ! -e "$src" ]; then
+        [ "$3" = unset ] && exit 0
+        src=/dev/null
+    fi
+    [ -f "$CONF" ] || [ "$src" = /dev/null ] || exit 1
+    tmp=$(mktemp "$CONF.tmp.XXXXXX") || exit 1
+    # Значение передаём через ENVIRON, чтобы awk не раскрывал обратные слеши.
+    K="$1" V="$2" OP="$3" awk '
+        BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"]; done = (ENVIRON["OP"] == "unset") }
         {
             line = $0; t = line; sub(/\r$/, "", t)
             s = t; sub(/^[ \t]*/, "", s)
@@ -116,9 +140,14 @@ conf_put() {
             }
             print line
         }
-        END { if (!done) print k "=" v }' "$CONF" > "$CONF.tmp" && \
-        cat "$CONF.tmp" > "$CONF"
-    rm -f "$CONF.tmp"
+        END { if (!done) print k "=" v }' "$src" > "$tmp" || exit 1
+    chmod 600 "$tmp" && mv -f "$tmp" "$CONF" || exit 1
+    tmp=""
+)
+
+conf_error() {
+    echo "ERR не удалось сохранить настройки"
+    exit 1
 }
 
 daemon_pid() {
@@ -254,7 +283,7 @@ case "$1" in
             2) echo "ERR неизвестный ключ"; exit 1 ;;
             *) echo "ERR недопустимое значение"; exit 1 ;;
         esac
-        conf_put "$key" "$val"
+        conf_put "$key" "$val" || conf_error
         echo "OK"
         ;;
 
@@ -293,15 +322,7 @@ case "$1" in
     unset)
         key="$2"
         case "$key" in ''|*[!A-Z0-9_]*) echo "ERR ключ"; exit 1 ;; esac   # с цифрами: ZAPRET2_*
-        [ -f "$CONF" ] || { echo "OK"; exit 0; }
-        K="$key" awk '
-            BEGIN { k = ENVIRON["K"] }
-            {
-                t = $0; sub(/\r$/, "", t); s = t; sub(/^[ \t]*/, "", s)
-                if (s !~ /^#/ && (index(s, k "=") == 1 || index(s, k " =") == 1)) { print "#" t; next }
-                print
-            }' "$CONF" > "$CONF.tmp" && cat "$CONF.tmp" > "$CONF"
-        rm -f "$CONF.tmp"
+        conf_put "$key" "" unset || conf_error
         echo "OK"
         ;;
 
@@ -312,9 +333,18 @@ case "$1" in
         for c in $a; do [ -x "$MODDIR/bin/vtvpn-$c" ] && [ -x "$MODDIR/bin/sing-box-$c" ] && { V="$MODDIR/bin/vtvpn-$c"; break; }; done
         [ -n "$V" ] || { echo '{"ok":false,"err":"в этой сборке модуля нет ядра VPN"}'; exit 1; }
         case "$1" in
-            up)     conf_put MYVPN_ENABLE 1
-                    "$V" "$@" || { conf_put MYVPN_ENABLE 0; exit 1; } ;;
-            down)   conf_put MYVPN_ENABLE 0; exec "$V" "$@" ;;
+            up)     conf_put MYVPN_ENABLE 1 || { echo '{"ok":false,"err":"Не удалось сохранить включение VPN"}'; exit 1; }
+                    result=$("$V" "$@") || {
+                        conf_put MYVPN_ENABLE 0 || { echo '{"ok":false,"err":"VPN не запущен, не удалось отменить автозапуск"}'; exit 1; }
+                        printf '%s\n' "$result"; exit 1
+                    }
+                    printf '%s\n' "$result" ;;
+            down)   if ! conf_put MYVPN_ENABLE 0; then
+                        "$V" "$@" >/dev/null
+                        echo '{"ok":false,"err":"Не удалось сохранить отключение. VPN может запуститься снова"}'
+                        exit 1
+                    fi
+                    exec "$V" "$@" ;;
             log)    n="${2:-200}"; case "$n" in ''|*[!0-9]*) n=200 ;; esac
                     tail -n "$n" /data/local/tmp/vpn_tether_vpn.log 2>/dev/null ;;
             run|sync|'') echo '{"ok":false,"err":"нет такой команды"}'; exit 2 ;;

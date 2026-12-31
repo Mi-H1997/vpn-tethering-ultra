@@ -40,7 +40,8 @@ import kotlinx.coroutines.launch
 
 fun ifaces(st: Map<String, String>) = st["ifaces"]?.split(' ', ',', '/')?.filter { it.isNotEmpty() } ?: emptyList()
 
-fun vpnUp(st: Map<String, String>, vpn: Vpn) = vpn.on || st["vpn_up"] == "1"
+fun vpnUp(st: Map<String, String>, vpn: Vpn) =
+    if (st["vpn_tun"] == "tun77" || (st["vpn_tun"] == null && vpn.on)) vpn.state == "up" else st["vpn_up"] == "1"
 
 // ---- раздача
 
@@ -55,20 +56,19 @@ fun TetherPage() {
     val applying by Mod.applying.collectAsState()
     var clients by remember { mutableStateOf<List<Client>>(emptyList()) }
     val scope = rememberCoroutineScope()
-    Every(3000) { Mod.refreshStatus(); clients = readClients(clients) }
+    Every(3000) { Mod.refreshVpn(); Mod.refreshStatus(); clients = readClients(clients) }
 
     PageScaffold("Раздача") {
         val on = ifaces(st).isNotEmpty()
         val toVpn = st["target"] != "direct"
-        val up = vpnUp(st, vpn)
+        val status = tetherStatus(st, vpn)
         Group {
-            when {
-                !on -> StateLine(cs.outline, "Точка доступа выключена", "Включите Wi-Fi или USB-раздачу в настройках телефона")
-                toVpn && up -> StateLine(LocalExtra.current.good, "Устройства в интернете через VPN", if (vpn.on) plainName(vpn.name) else "VPN-приложение телефона")
-                toVpn && st["mode"] == "blocked" -> StateLine(LocalExtra.current.warn, "Ждёт VPN", "Пока VPN выключен, интернет устройствам закрыт")
-                toVpn -> StateLine(LocalExtra.current.warn, "Сейчас напрямую: VPN выключен", "Включите VPN — раздача перейдёт на него сама")
-                else -> StateLine(LocalExtra.current.good, "Устройства в интернете напрямую", "С обходом блокировок и зашифрованным DNS")
+            val color = when {
+                status.warn -> LocalExtra.current.warn
+                !on -> cs.outline
+                else -> LocalExtra.current.good
             }
+            StateLine(color, status.title, status.detail)
             Segments(listOf("vpn" to "Через VPN", "direct" to "Напрямую"), if (toVpn) "vpn" else "direct", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), st["daemon"] == "1" && !applying) { Mod.toggleMode() }
             TextButton({ tetherSettings(ctx) }, Modifier.padding(horizontal = 8.dp)) { Text("Открыть настройки точки доступа") }
         }
@@ -155,7 +155,7 @@ fun BypassPage(open: (Page) -> Unit) {
             when {
                 conf.isEmpty() || st.isEmpty() -> StateLine(cs.outline, "Узнаю состояние…")
                 !on -> StateLine(cs.outline, "Выключен")
-                vpnUp(st, vpn) -> StateLine(cs.primary, "Включён, сейчас всё идёт через VPN", "Обход понадобится, когда VPN выключен или часть приложений идёт мимо него")
+                vpnUp(st, vpn) -> StateLine(cs.primary, "Включён, обнаружен VPN", "Обход понадобится, когда VPN выключен или часть приложений идёт мимо него")
                 st["zapret"] == "on" -> StateLine(x.good, "Работает", listOf(net, st["zapret2_strategy"].orEmpty()).filter { it.isNotEmpty() }.joinToString(" · "))
                 else -> StateLine(x.warn, "Включён, но не запущен", st["zapret_err"] ?: "Подробности — в журнале модуля")
             }

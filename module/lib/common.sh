@@ -137,6 +137,7 @@ update_status() {
         echo "target=$(is_vpn_tether_enabled && echo vpn || echo direct)"
         echo "ifaces=$(echo "$ifaces" | tr '/' ' ' | sed 's/no-tether//')"
         echo "vpn_up=$vpn_up"
+        echo "vpn_tun=$TUN_NAME"
         echo "dns_state=$DNS_STATE"
         echo "dns_degraded=$DNS_DEGRADED"
         echo "dns_wifi=$DNS_WIFI_BAD"

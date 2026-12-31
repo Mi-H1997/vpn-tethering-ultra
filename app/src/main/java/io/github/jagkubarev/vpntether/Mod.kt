@@ -25,9 +25,9 @@ const val TAG = "vt_app"
 data class Vpn(
     val state: String = "off", val server: String = "", val name: String = "", val main: String = "", val fallback: Boolean = false,
     val since: Long = 0, val latency: Int = 0, val err: String = "", val rx: Long = 0, val tx: Long = 0,
-) {
-    val on get() = state != "off" && state != "error"
-}
+    // Процесс может держать маршруты и повторять запуск даже при ошибке ядра.
+    val on: Boolean = state != "off",
+)
 
 data class Server(
     val id: String, val sub: String, val name: String, val label: String, val host: String, val err: String, val ping: Int,
@@ -135,6 +135,7 @@ object Mod {
         val v = Vpn(
             j.optString("state", "off"), j.optString("server"), j.optString("name"), j.optString("main"), j.optBoolean("fallback"),
             j.optLong("since"), j.optInt("latency"), j.optString("err"), j.optLong("rx"), j.optLong("tx"),
+            on = j.optBoolean("running", j.optString("state", "off") != "off"),
         )
         val now = SystemClock.elapsedRealtime()
         // ядро перезапускается и счётчиков не дало — это не скачок скорости
@@ -199,7 +200,8 @@ object Mod {
 
     fun disconnect() = scope.launch {
         vpn.value = Vpn()
-        vpnCmd("down")
+        val j = vpnCmd("down")
+        if (!j.optBoolean("ok")) say(j.optString("err").ifBlank { "Не удалось отключить VPN" })
         refreshVpn()
         delay(2500)
         refreshStatus()

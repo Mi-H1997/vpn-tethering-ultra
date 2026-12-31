@@ -1,5 +1,5 @@
 vtvpn — свой код VPN Tethering Ultra (GPL-3.0, см. LICENSE модуля): серверы и подписки, запуск sing-box на своём tun, маршруты, сторож туннеля.
 Корневые сертификаты — golang.org/x/crypto/x509roots/fallback (набор Mozilla), Go и golang.org/x — golang.LICENSE.
 Исходник и сборка — в репозитории: tools/vtvpn/, tools/vtvpn/build.sh (Go 1.26+, статически).
-sha256 vtvpn-arm64 4c030bb971398cd5d19cbe8e841102f4cc30ab0aaca8c64f380f59c087860383
-sha256 vtvpn-arm fcab6c0e0832f2d9d4c4b7688182a6de52b0a0db3ef8821d6fadc54814b3fd4b
+sha256 vtvpn-arm64 725c17c2f7260c74c16d21c415331b65bd421ecb9758a738f8b8a808b581907a
+sha256 vtvpn-arm b6e22b285f18f2776d4593747996275a5b52abe824c6c9c82e05b8fd4e996f95

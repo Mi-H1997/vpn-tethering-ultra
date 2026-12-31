@@ -84,10 +84,11 @@ func run() int {
 		s.API = ""
 		return out(struct {
 			State
-			Rx  int64 `json:"rx"`
-			Tx  int64 `json:"tx"`
-			Now int64 `json:"now"`
-		}{s, rx, tx, now()})
+			Running bool  `json:"running"`
+			Rx      int64 `json:"rx"`
+			Tx      int64 `json:"tx"`
+			Now     int64 `json:"now"`
+		}{s, s.Pid > 0, rx, tx, now()})
 	case "list":
 		return cmdList()
 	case "add":
@@ -322,12 +323,8 @@ func cmdAdd(t string) int {
 		}
 		return fail(fmt.Errorf("%s", m))
 	}
-	if bad := validate(p.Servers); len(bad) > 0 {
-		for i := range p.Servers {
-			if e := bad[p.Servers[i].ID]; e != "" {
-				p.Servers[i].Err = e
-			}
-		}
+	if err := validate(p.Servers); err != nil {
+		return fail(err)
 	}
 	added, dup := 0, 0
 	first := ""
@@ -468,12 +465,8 @@ func fetchSub(u string) ([]Server, subMeta, error) {
 		p.Servers[i].Sub = id
 		p.Servers[i].ID = serverID(p.Servers[i])
 	}
-	if bad := validate(p.Servers); len(bad) > 0 {
-		for i := range p.Servers {
-			if e := bad[p.Servers[i].ID]; e != "" {
-				p.Servers[i].Err = e
-			}
-		}
+	if err := validate(p.Servers); err != nil {
+		return nil, m, err
 	}
 	return p.Servers, m, nil
 }

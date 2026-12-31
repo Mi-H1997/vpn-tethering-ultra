@@ -84,9 +84,14 @@ func readState() State {
 	var s State
 	b, _ := os.ReadFile(pathState())
 	json.Unmarshal(b, &s)
-	if supervisorPid() == 0 {
+	pid := supervisorPid()
+	if pid == 0 {
 		return State{State: "off"}
 	}
+	if s.State == "" || s.State == "off" || (s.Pid != 0 && s.Pid != pid) {
+		s = State{State: "connecting"}
+	}
+	s.Pid = pid
 	return s
 }
 
@@ -141,15 +146,15 @@ func (c *core) kill() {
 }
 
 type super struct {
-	conf    Conf
-	st      State
-	srv     Server
-	c       *core
-	rules   string         // подпись стоящих правил
-	want    map[string]int // сколько правил должно стоять
-	wan     string
-	sig     chan os.Signal
-	stopped bool
+	conf       Conf
+	st         State
+	srv        Server
+	c          *core
+	phoneRules bool                // правила DNS телефона установлены
+	want       map[string][]string // ожидаемые правила отдельно для IPv4 и IPv6
+	wan        string
+	sig        chan os.Signal
+	stopped    bool
 }
 
 func (s *super) set(state, err string) {
@@ -163,18 +168,23 @@ func (s *super) set(state, err string) {
 }
 
 func (s *super) startCore() error {
+	s.set("connecting", "")
 	if s.c != nil {
-		s.c.killIf()
-		s.c = nil
-		// на том же устройстве второй запуск ядра не принимает TCP (остаются прежние offload, 31.12, sing-box 1.14.13) — новое с тем же
-		// именем: правила держатся на имени и таблице, раздача пересборки не замечает, а в паузе маршрут — «unreachable»
-		routesSet(true)
-		tunDelete()
-		coreRule6Clear()
-		if err := tunCreate(); err != nil {
+		// Не трогаем работающий tun, пока не установлен защитный маршрут.
+		if err := holdRoutes(); err != nil {
 			return err
 		}
-		routesSet(false)
+		s.c.kill()
+		s.c = nil
+		tunDelete()
+		coreRule6Clear()
+	}
+	// Повтор после ошибки создания устройства тоже должен пройти этот путь.
+	if err := tunCreate(); err != nil {
+		return err
+	}
+	if err := s.applyRules(); err != nil {
+		return err
 	}
 	boot := pickBoot(s.conf, []string{hostOf(s.srv)})
 	cfg := mainConfig(s.srv, s.conf, boot, hasV6())
@@ -336,22 +346,35 @@ func why(c *core, err error) string {
 	return "Сервер не отвечает"
 }
 
-func (s *super) applyRules() {
-	sig := fmt.Sprint(s.conf["MYVPN_PHONE"], s.conf["MYVPN_APPS_MODE"], s.conf["MYVPN_APPS"])
-	if s.rules == sig && s.rulesOK() {
-		return
+func (s *super) applyRules() error {
+	initial := s.want == nil
+	s.want = map[string][]string{}
+	var first error
+	ops := routeOps{ipcmd, ipOut, rulesClear}
+	for _, f := range families() {
+		want := ruleSet(s.conf, f == "-6")
+		s.want[f] = want
+		if err := ops.installFamily(f, want); err != nil && first == nil {
+			first = err
+		}
 	}
-	var warn []string
-	s.want, warn = rulesInstall(s.conf)
-	s.rules = sig
-	for _, w := range warn {
-		logf("WARNING", "правило маршрута не встало: %s", w)
+	phone := s.conf.on("MYVPN_PHONE")
+	if initial || s.phoneRules != phone || !fwOK(phone) {
+		fwInstall(phone)
+		s.phoneRules = phone
 	}
+	if first != nil {
+		return first
+	}
+	if !s.rulesOK() {
+		return fmt.Errorf("не удалось подтвердить правила VPN")
+	}
+	return nil
 }
 
 func (s *super) rulesOK() bool {
-	for f, n := range s.want {
-		if rulesCount(f) < n {
+	for _, f := range families() {
+		if len(s.want[f]) == 0 || !matchesRules(ipOut(f+" rule show"), s.want[f], false) || !routesOK(f, ipOut) {
 			return false
 		}
 	}
@@ -382,7 +405,8 @@ func (s *super) wait(d time.Duration) bool {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	var dead <-chan struct{}
-	if s.c != nil {
+	// Уже завершившееся ядро не должно отменять паузу после ошибки запуска.
+	if s.c.aliveNow() {
 		dead = s.c.done
 	}
 	select {
@@ -421,16 +445,10 @@ func cmdRun() int {
 	s := &super{sig: make(chan os.Signal, 4)}
 	signal.Notify(s.sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	signal.Ignore(syscall.SIGPIPE)
-	err := s.load()
-	if err == nil {
-		s.set("connecting", "")
-		err = tunCreate()
-	}
-	if err != nil {
+	if err := s.load(); err != nil {
 		s.fail(err)
 		return 1
 	}
-	s.applyRules()
 	for !s.stopped {
 		s.session()
 	}
@@ -462,7 +480,6 @@ func (s *super) session() {
 	main := s.srv
 	s.st = State{}
 	s.set("connecting", "")
-	s.applyRules()
 	var backoff time.Duration = time.Second
 	fails, restarts := 0, 0
 	mainAt := time.Now()
@@ -524,7 +541,8 @@ func (s *super) session() {
 				fresh = true
 				continue
 			}
-			if s.conf.on("MYVPN_FALLBACK") && s.spare(main) {
+			// Переключатель меняется без перезапуска туннеля.
+			if s.fallbackEnabled() && s.spare(main) {
 				restarts, fresh = 0, true
 				mainAt = time.Now()
 				oks = 0
@@ -551,8 +569,20 @@ func (s *super) session() {
 		}
 		if !s.rulesOK() {
 			logf("WARNING", "правила маршрутов сняты снаружи — ставлю заново")
-			s.rules = ""
-			s.applyRules()
+			s.set("connecting", "")
+			if err := s.applyRules(); err != nil {
+				s.set("error", err.Error())
+				if s.wait(backoff) {
+					return
+				}
+				backoff = min(backoff*2, 30*time.Second)
+				fresh = true
+				continue
+			}
+			if !s.check(1) {
+				fails = 1
+				continue
+			}
 		}
 		if w := wan(); w != "" && w != s.wan {
 			// другая сеть: старые соединения ядра мертвы — новое ядро, туннель на месте
@@ -617,6 +647,12 @@ func (s *super) pending() bool {
 func (s *super) check(n int) bool {
 	for i := 0; i < n; i++ {
 		if ms, err := probe(time.Duration(4+i*2) * time.Second); err == nil {
+			if !s.rulesOK() {
+				if err := s.applyRules(); err != nil {
+					s.set("error", err.Error())
+					return false
+				}
+			}
 			s.st.Latency = ms
 			s.set("up", "")
 			return true
@@ -629,6 +665,10 @@ func (s *super) check(n int) bool {
 	}
 	s.st.Latency = 0
 	return false
+}
+
+func (s *super) fallbackEnabled() bool {
+	return len(s.sig) == 0 && loadConf().on("MYVPN_FALLBACK")
 }
 
 // spare — запасной сервер: самый быстрый из отвечающих, сначала из той же подписки
@@ -667,6 +707,10 @@ func (s *super) spare(main Server) bool {
 			}
 		}
 		if best >= 0 {
+			// Замер может занять десятки секунд. За это время настройку могли выключить.
+			if !s.fallbackEnabled() {
+				return false
+			}
 			s.srv = list[best]
 			s.st.Fallback = s.srv.ID != main.ID
 			s.st.Main = ""

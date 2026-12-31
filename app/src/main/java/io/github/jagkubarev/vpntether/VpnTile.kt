@@ -23,9 +23,14 @@ class VpnTile : TileService() {
 
     override fun onClick() {
         Mod.scope.launch {
-            if (!Mod.servers.value.loaded) Mod.loadServers()
-            if (Mod.servers.value.list.isEmpty()) { openApp(); return@launch }
-            if (Mod.vpn.value.on) Mod.disconnect() else Mod.connect()
+            Mod.refreshVpn()
+            if (Mod.vpn.value.on) {
+                Mod.disconnect().join()
+            } else {
+                if (!Mod.servers.value.loaded) Mod.loadServers()
+                if (Mod.servers.value.list.isEmpty()) { openApp(); return@launch }
+                Mod.connect().join()
+            }
             draw(Mod.vpn.value)
         }
     }

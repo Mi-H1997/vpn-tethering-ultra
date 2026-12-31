@@ -53,6 +53,19 @@ func loadStore() (*Store, error) {
 	if err := json.Unmarshal(b, s); err != nil {
 		return nil, errors.New("файл серверов повреждён: " + err.Error())
 	}
+	// Старые цепочки получали ID без Extra. Переносим вместе с выбором,
+	// на диск изменения попадут при следующей записи под блокировкой.
+	for i := range s.Servers {
+		x := &s.Servers[i]
+		if len(x.Extra) == 0 {
+			continue
+		}
+		old := x.ID
+		x.ID = serverID(*x)
+		if s.Selected == old {
+			s.Selected = x.ID
+		}
+	}
 	return s, nil
 }
 

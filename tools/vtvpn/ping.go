@@ -53,7 +53,13 @@ var badOut = regexp.MustCompile(`outbounds?\[(\d+)\]`)
 var ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
 // validate — какие серверы ядро не принимает: негодный один не должен ронять замер остальных
-func validate(list []Server) map[string]string {
+func validate(list []Server) error {
+	if len(list) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return fmt.Errorf("каталог VPN: %w", err)
+	}
 	bad := map[string]string{}
 	work := []Server{}
 	for _, s := range list {
@@ -62,11 +68,14 @@ func validate(list []Server) map[string]string {
 		}
 	}
 	c := loadConf()
-	for tries := 0; len(work) > 0 && tries < 40; tries++ {
+	for tries := 0; len(work) > 0; tries++ {
+		if tries >= 40 {
+			return errors.New("слишком много ошибок при проверке серверов")
+		}
 		f := filepath.Join(dataDir, "check-"+randHex(3)+".json")
 		cfg := pingConfig(work, c, "1.1.1.1", 39077, "x")
-		if writeJSON(f, cfg) != nil {
-			return bad
+		if err := writeJSON(f, cfg); err != nil {
+			return fmt.Errorf("запись конфигурации для проверки: %w", err)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		cmd := coreCmd(ctx, "check", "-c", f)
@@ -74,13 +83,15 @@ func validate(list []Server) map[string]string {
 		cancel()
 		os.Remove(f)
 		if err == nil {
-			return bad
+			break
 		}
 		msg := lastLine(string(out))
 		m := badOut.FindStringSubmatch(msg)
 		if m == nil {
-			logf("ERROR", "проверка серверов: %s", cut(msg, 200))
-			return bad
+			if msg == "" {
+				msg = err.Error()
+			}
+			return fmt.Errorf("не удалось проверить серверы: %s", cut(msg, 200))
 		}
 		n, _ := strconv.Atoi(m[1])
 		// номер outbound -> сервер (у цепочек их несколько, первый — direct)
@@ -93,8 +104,8 @@ func validate(list []Server) map[string]string {
 			}
 			at += k
 		}
-		if idx < 0 {
-			return bad
+		if idx < 0 || n == 0 {
+			return errors.New("ошибка проверки конфигурации ядра")
 		}
 		if i := strings.LastIndex(msg, "]: "); i >= 0 {
 			msg = msg[i+3:]
@@ -104,7 +115,12 @@ func validate(list []Server) map[string]string {
 		bad[work[idx].ID] = "Ядро не приняло настройки: " + cut(msg, 140)
 		work = append(work[:idx:idx], work[idx+1:]...)
 	}
-	return bad
+	for i := range list {
+		if e := bad[list[i].ID]; e != "" {
+			list[i].Err = e
+		}
+	}
+	return nil
 }
 
 func lastLine(s string) string {

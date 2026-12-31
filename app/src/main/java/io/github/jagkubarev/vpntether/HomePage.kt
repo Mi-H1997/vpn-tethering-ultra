@@ -82,7 +82,7 @@ fun HomePage(go: (Tab) -> Unit, add: () -> Unit, scan: () -> Unit) {
         PageHeader("VPN Tether")
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val empty = servers.loaded && servers.list.isEmpty()
-            PowerDial(vpn, speed.down + speed.up, enabled = !empty) { if (vpn.on) Mod.disconnect() else Mod.connect() }
+            PowerDial(vpn, speed.down + speed.up, enabled = vpn.on || !empty) { if (vpn.on) Mod.disconnect() else Mod.connect() }
             StateText(vpn, empty)
             Spacer(Modifier.height(18.dp))
             if (empty) Empty(add, scan)
@@ -249,17 +249,8 @@ private fun ServerCard(s: Server?, vpn: Vpn, onClick: () -> Unit) {
 
 @Composable
 private fun TetherCard(st: Map<String, String>, vpn: Vpn, onClick: () -> Unit) {
-    val ifs = st["ifaces"]?.split(' ', ',', '/')?.filter { it.isNotEmpty() } ?: emptyList()
-    val toVpn = st["target"] != "direct"
-    val up = vpn.on || st["vpn_up"] == "1"
-    val (t, d) = when {
-        st.isEmpty() -> "Раздача" to "Узнаю состояние…"
-        ifs.isEmpty() -> "Раздача выключена" to if (toVpn) "Включите точку доступа — пойдёт через VPN" else "Включите точку доступа — пойдёт напрямую"
-        toVpn && up -> "Раздача через VPN" to "Устройства получают тот же VPN, что и телефон"
-        toVpn && st["mode"] == "blocked" -> "Раздача ждёт VPN" to "Без VPN интернет устройствам закрыт"
-        toVpn -> "Раздача напрямую" to "VPN выключен; включите — раздача перейдёт на него сама"
-        else -> "Раздача напрямую" to "Мимо VPN, с обходом блокировок"
-    }
+    val ifs = ifaces(st)
+    val (t, d) = tetherStatus(st, vpn)
     Surface(onClick, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = cs.surfaceContainerLow) {
         Row(Modifier.heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Surface(Modifier.size(42.dp), CircleShape, if (ifs.isNotEmpty()) cs.primaryContainer else cs.surfaceVariant) {

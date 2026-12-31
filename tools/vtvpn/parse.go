@@ -235,6 +235,10 @@ func serverID(s Server) string {
 		}
 	}
 	b, _ := json.Marshal(c)
+	// Имена detour нормализованы в hop1, hop2… Адреса и настройки звеньев живут в Extra.
+	if len(s.Extra) != 0 {
+		b, _ = json.Marshal([]any{c, s.Extra})
+	}
 	h := sha256.Sum256(append(b, []byte("|"+s.Sub+"|"+s.Err)...))
 	if s.Out == nil {
 		h = sha256.Sum256([]byte(s.Link + "|" + s.Sub))
