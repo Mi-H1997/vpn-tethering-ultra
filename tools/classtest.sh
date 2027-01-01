@@ -2,7 +2,7 @@
 # Какие отдельные приёмы обхода проходят в этой сети: по одному, а не готовыми стратегиями (идея — saitkul/tspu-class-test,
 # код свой). Рабочий обход не трогает: свои очереди 281–284 и группы 3981–3984, только запросы root. Нужен включённый обход
 # модуля: Lua берётся из его nfqws2. sh classtest.sh ; вывод — строки «приём сайт исход», разбор — classtest.py
-M=/data/adb/modules/vpn-to-hotspot-usb; IPT="iptables -w 5"; LANES="1 2 3 4"; J=""
+M=/data/adb/modules/native-vpn; IPT="iptables -w 5"; LANES="1 2 3 4"; J=""
 # только сайты Cloudflare; YouTube нельзя: голые запросы к нему сторож модуля принимает за молчащий сервер (25.12)
 SITES="rutracker.org discord.com www.linkedin.com"
 P=$(pgrep -f 'qnum=200' | head -1); [ -n "$P" ] || { echo "ERR обход модуля не запущен"; exit 1; }

@@ -5,7 +5,7 @@
 # (на SYN имени ещё нет — профили со списками и filter-l7 его не берут; ClientHello уходит в наш TLS-профиль).
 # Цели: закрытые сайты, Google/YouTube, видеостойки. Контроль Google мимо обхода (группа 3998) после каждого прогона
 [ "$(id -u)" = 0 ] || { echo "не root"; exit 1; }
-M=/data/adb/modules/vpn-to-hotspot-usb; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
+M=/data/adb/modules/native-vpn; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
 O=/data/local/tmp/t36; rm -rf $O; mkdir -p $O; chmod 755 $O
 log() { :; }
 . $M/lib/zapret.sh

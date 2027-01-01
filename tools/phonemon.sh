@@ -9,7 +9,7 @@ while [ "$(date +%s)" -lt "$end" ]; do
 rule: $(ip rule | grep -E '^3000:|iif (wlan|ap|rndis|ncm|swlan)[0-9]* lookup' | tr -s '\t ' ' ' | tr '\n' ';')
 guard: $(iptables -w -S VPN_TETHER_GUARD 2>/dev/null | grep -- '-A' | tr '\n' ';')
 mark: $(iptables -w -t mangle -S VPN_TETHER_MARK 2>/dev/null | grep -- '-i' | tr '\n' ';')
-status: $(head -1 /data/adb/modules/vpn-to-hotspot-usb/status 2>/dev/null) | $(tail -1 /data/adb/modules/vpn-to-hotspot-usb/status 2>/dev/null)"
+status: $(head -1 /data/adb/modules/native-vpn/status 2>/dev/null) | $(tail -1 /data/adb/modules/native-vpn/status 2>/dev/null)"
     if [ "$cur" != "$prev" ]; then
         echo "----- $(date '+%H:%M:%S')"
         echo "$cur"

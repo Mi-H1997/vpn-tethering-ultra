@@ -6,7 +6,7 @@
 # группа 3994 (проверки демона) на время замера — мимо метки WARP, чтобы проверить «напрямую» и адреса Telegram;
 # снимается при выходе. В модуль не входит.
 D=/data/local/tmp/vtnet
-MOD=/data/adb/modules/vpn-to-hotspot-usb
+MOD=/data/adb/modules/native-vpn
 ST=$MOD/status
 LOGF=/data/local/tmp/vpn_tether.log
 mkdir -p $D

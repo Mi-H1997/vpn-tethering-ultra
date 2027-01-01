@@ -1,7 +1,7 @@
 # Что из заблокированного открывается напрямую (WAN, мимо VPN): TCP, HTTPS
 # без обхода, с zapret (2 стратегии), и для Meta-хостов — с ECS Европы.
 # Аргументы: имена хостов (иначе набор по умолчанию). Запуск: su -c 'sh sitetest.sh'
-M=/data/adb/modules/vpn-to-hotspot-usb; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts; Q=207
+M=/data/adb/modules/native-vpn; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts; Q=207
 G=$M/zapret/tls_clienthello_www_google_com.bin
 RULE="-o $W -m owner --uid-owner 0 -p tcp --dport 443 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:9 -m mark ! --mark 0x40000000/0x40000000 -j NFQUEUE --queue-num $Q --queue-bypass"
 P=""

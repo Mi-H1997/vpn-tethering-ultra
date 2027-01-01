@@ -10,7 +10,7 @@
 [ "$(id -u)" = 0 ] || { echo "не root"; exit 1; }
 O=/data/local/tmp/t41; S=/data/local/tmp/dep/vtpoke
 rm -rf $O; mkdir -p $O; chmod 755 $O
-C=$(command -v curl || echo /data/adb/modules/vpn-to-hotspot-usb/bin/curl); H=${H:-rr1---sn-aigl6nzr.googlevideo.com}
+C=$(command -v curl || echo /data/adb/modules/native-vpn/bin/curl); H=${H:-rr1---sn-aigl6nzr.googlevideo.com}
 IPS="${IPS:-74.125.104.199 74.125.104.231 173.194.6.231 173.194.160.36 173.194.164.243 74.125.162.137}"
 W=$(ip -4 route get 8.8.4.4 | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}')
 T=$(ip -4 route get 8.8.4.4 | awk '{for(i=1;i<=NF;i++) if($i=="table") print $(i+1)}')

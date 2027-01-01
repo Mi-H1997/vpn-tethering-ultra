@@ -14,7 +14,7 @@
    `binaries/android-x86_64`), `vtgid` (`gcc -O2 -D_GNU_SOURCE -static tools/vtgid/vtgid.c` в WSL),
    `conntrack` (`build_conntrack_x86.sh` в WSL по тарболам `third_party/conntrack`, нужны bison и flex),
    `busybox` (`lib/x86_64/libbusybox.so` из APK Magisk).
-3. `sh tools/emu-bench/install.sh <папка>` — модуль в `/data/adb/modules/vpn-to-hotspot-usb`, скрипты в `/data/local/tmp`.
+3. `sh tools/emu-bench/install.sh <папка>` — модуль в `/data/adb/modules/native-vpn`, скрипты в `/data/local/tmp`.
 4. На эмуляторе: `sh /data/local/tmp/tether_up.sh` (клиент раздачи), sing-box (SFA x86_64) с профилем
    `singbox-vpn.json` (импорт: `sing-box://import-remote-profile?url=…`, конфиг отдать с ПК, эмулятор видит его как 10.0.2.2).
 5. Демон: `sh /data/local/tmp/restart.sh` — запускает `service.sh` по полному пути, как менеджер

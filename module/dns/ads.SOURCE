@@ -1,0 +1,5 @@
+ads.srs — рекламные и следящие узлы для блокировки в своём VPN (MYVPN_ADBLOCK), двоичный набор правил sing-box.
+Набор geosite-category-ads-all из SagerNet/sing-geosite (GPL-3.0), ветка rule-set, коммит 7eae2783c9cbb5e1e8fbf69e65f13f8935583ec9 (01.01.2027):
+  https://github.com/SagerNet/sing-geosite/tree/rule-set
+Исходные списки — v2fly/domain-list-community (MIT): https://github.com/v2fly/domain-list-community
+Прочитать: sing-box rule-set decompile ads.srs

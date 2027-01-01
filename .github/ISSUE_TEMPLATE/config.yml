@@ -1,8 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Вопросы и обсуждение — чат в Telegram
-    url: https://t.me/+0PwX1WxG4wYxYTky
-    about: Помощь с настройкой, вопросы, отзывы.
-  - name: Новости — канал в Telegram
-    url: https://t.me/kubarev_mods
-    about: Новые версии и новости.
+  - name: Вопросы и ответы
+    url: https://github.com/Mi-H1997/vpn-tethering-ultra/blob/main/docs/faq.md
+    about: Частые неполадки и что с ними делать.

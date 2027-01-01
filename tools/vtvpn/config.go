@@ -62,6 +62,16 @@ func deep(o obj) obj {
 }
 
 func outbounds(s Server, tag, prefix, fragment string) []obj {
+	if len(s.Group) > 0 {
+		// профиль: каждый сервер отдельно, сверху — выбор самого быстрого; разница меньше 50 мс сервер не меняет
+		res, tags := []obj{}, []string{}
+		for i, m := range append([]obj{s.Out}, s.Group...) {
+			t := fmt.Sprintf("%sm%d", prefix, i)
+			tags = append(tags, t)
+			res = append(res, outbounds(Server{Out: m}, t, t+"-", fragment)...)
+		}
+		return append([]obj{{"type": "urltest", "tag": tag, "outbounds": tags, "url": delayURL, "interval": "3m", "tolerance": 50}}, res...)
+	}
 	o := deep(s.Out)
 	o["tag"] = tag
 	res := []obj{o}
@@ -129,7 +139,8 @@ func mainConfig(s Server, c Conf, boot string, v6 bool) obj {
 	}
 	dnsRules := []any{}
 	rules := []any{}
-	routeExtra := obj{}
+	sets := []any{}
+	ads := adSet(c)
 	if c.on("MYVPN_RU") {
 		rules = append(rules, obj{"action": "sniff", "timeout": "300ms"})
 	}
@@ -141,18 +152,29 @@ func mainConfig(s Server, c Conf, boot string, v6 bool) obj {
 			rules = append(rules, obj{"user_id": u, "outbound": "direct"})
 		}
 	}
+	if ads != "" {
+		sets = append(sets, obj{"type": "local", "tag": "ads", "format": "binary", "path": ads})
+		// «нет такого имени» — сразу, без похода к серверу; раньше правил .ru: реклама Яндекса тоже там
+		dnsRules = append(dnsRules, obj{"rule_set": "ads", "action": "predefined", "rcode": "NXDOMAIN"})
+		if !c.on("MYVPN_RU") { // там имя уже достали у всех соединений
+			// раздача со своим DNS приносит готовый адрес: имя берём из первого пакета, только у сайтов — остальным ждать незачем
+			rules = append(rules, obj{"port": []int{80, 443}, "action": "sniff", "timeout": "300ms"})
+		}
+		// no_drop: после многих отказов подряд ядро иначе молча бросает пакеты, и страницы ждали бы рекламу до тайм-аута
+		rules = append(rules, obj{"rule_set": "ads", "action": "reject", "no_drop": true})
+	}
 	if c.on("MYVPN_RU") {
 		ru := []string{".ru", ".su", ".xn--p1ai"}
 		dnsRules = append(dnsRules, obj{"domain_suffix": ru, "server": "boot"})
 		rules = append(rules, obj{"domain_suffix": ru, "outbound": "direct"})
 		if p := ruSet(); p != "" {
 			rules = append(rules, obj{"rule_set": "ru", "outbound": "direct"})
-			routeExtra["rule_set"] = []any{obj{"type": "local", "tag": "ru", "format": "source", "path": p}}
+			sets = append(sets, obj{"type": "local", "tag": "ru", "format": "source", "path": p})
 		}
 	}
 	route := obj{"rules": rules, "final": "proxy", "default_mark": coreMark, "default_domain_resolver": "boot"}
-	for k, v := range routeExtra {
-		route[k] = v
+	if len(sets) > 0 {
+		route["rule_set"] = sets
 	}
 	outs := []any{}
 	for _, o := range outbounds(s, "proxy", "p-", c["MYVPN_FRAGMENT"]) {
@@ -186,6 +208,15 @@ func mainConfig(s Server, c Conf, boot string, v6 bool) obj {
 	return cfg
 }
 
+// adSet — рекламные и следящие узлы (dns/ads.srs), когда MYVPN_ADBLOCK включён
+func adSet(c Conf) string {
+	p := filepath.Join(modDir(), "dns", "ads.srs")
+	if _, err := os.Stat(p); err != nil || !c.on("MYVPN_ADBLOCK") {
+		return ""
+	}
+	return p
+}
+
 // ruSet — сети России (warp/ru-ipv4.rules, формат iptables-restore) в наборе правил sing-box; пересобирается, когда список новее
 func ruSet() string {
 	src, dst := filepath.Join(modDir(), "warp", "ru-ipv4.rules"), filepath.Join(dataDir, "ru.json")
@@ -216,10 +247,25 @@ func ruSet() string {
 	return dst
 }
 
+// pingOuts — сервер под именем s<номер>, его запасные — s<номер>r
+func pingOuts(s Server, i int, c Conf) []obj {
+	r := outbounds(s, fmt.Sprintf("s%d", i), fmt.Sprintf("s%d-", i), c["MYVPN_FRAGMENT"])
+	if x, ok := spareOf(s); ok {
+		r = append(r, outbounds(x, fmt.Sprintf("s%dr", i), fmt.Sprintf("s%dr-", i), c["MYVPN_FRAGMENT"])...)
+	}
+	// urltest при запуске проверяет себя сам и на замер в это время отвечает пустотой; список без самопроверки меряется честно
+	for j, o := range r {
+		if o["type"] == "urltest" {
+			r[j] = obj{"type": "selector", "tag": o["tag"], "outbounds": o["outbounds"]}
+		}
+	}
+	return r
+}
+
 func pingConfig(list []Server, c Conf, boot string, port int, secret string) obj {
 	outs := []any{obj{"type": "direct", "tag": "direct"}}
 	for i, s := range list {
-		for _, o := range outbounds(s, fmt.Sprintf("s%d", i), fmt.Sprintf("s%d-", i), c["MYVPN_FRAGMENT"]) {
+		for _, o := range pingOuts(s, i, c) {
 			outs = append(outs, o)
 		}
 	}
@@ -240,7 +286,7 @@ func modDir() string {
 	if e, err := os.Executable(); err == nil {
 		return filepath.Dir(filepath.Dir(e))
 	}
-	return "/data/adb/modules/vpn-to-hotspot-usb"
+	return "/data/adb/modules/native-vpn"
 }
 
 // ядро лежит рядом, с тем же суффиксом архитектуры: vtvpn-arm64 -> sing-box-arm64

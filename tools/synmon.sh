@@ -2,10 +2,10 @@
 # synmon.sh [секунд] — сборщик неотвеченных SYN (блокировка по IP) из conntrack
 # раз в 2 с, на телефоне от root. Результат: /data/local/tmp/synmon/{syn,est}.txt.
 # Анализ — tools/synmon_analyze.sh (напрямую / PTR). 24.10.
-CT=/data/adb/modules/vpn-to-hotspot-usb/bin/conntrack-arm64
+CT=/data/adb/modules/native-vpn/bin/conntrack-arm64
 O=/data/local/tmp/synmon; mkdir -p $O; : > $O/syn.txt; : > $O/est.txt
 END=$(( $(date +%s) + ${1:-1800} ))
-echo "start $(date +%T) wan=$(sed -n 's/^wan=//p' /data/adb/modules/vpn-to-hotspot-usb/status)" > $O/info.txt
+echo "start $(date +%T) wan=$(sed -n 's/^wan=//p' /data/adb/modules/native-vpn/status)" > $O/info.txt
 while [ $(date +%s) -lt $END ]; do
   t=$(date +%s)
   $CT -L -p tcp 2>/dev/null | awk -v t=$t '

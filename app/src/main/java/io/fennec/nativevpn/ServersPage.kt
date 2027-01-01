@@ -1,4 +1,4 @@
-package io.github.jagkubarev.vpntether
+package io.fennec.nativevpn
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -401,7 +401,7 @@ private fun ShareSheet(id: String, dismiss: () -> Unit) {
 }
 
 fun copy(c: Context, text: String) {
-    val d = ClipData.newPlainText("VPN Tether", text)
+    val d = ClipData.newPlainText("Native VPN", text)
     // ссылка — ключ: Android 13+ не показывает её в окошке буфера
     if (Build.VERSION.SDK_INT >= 33) d.description.extras = PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }
     c.getSystemService(ClipboardManager::class.java).setPrimaryClip(d)

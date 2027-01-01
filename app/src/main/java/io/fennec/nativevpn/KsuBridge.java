@@ -1,4 +1,4 @@
-package io.github.jagkubarev.vpntether;
+package io.fennec.nativevpn;
 
 import android.app.Activity;
 import android.content.Intent;

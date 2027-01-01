@@ -1,7 +1,7 @@
 # методы моста зовёт страница по имени
--keepclassmembers class io.github.jagkubarev.vpntether.KsuBridge {
+-keepclassmembers class io.fennec.nativevpn.KsuBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
--keepclassmembers class io.github.jagkubarev.vpntether.LoginActivity$Channel {
+-keepclassmembers class io.fennec.nativevpn.LoginActivity$Channel {
     @android.webkit.JavascriptInterface <methods>;
 }

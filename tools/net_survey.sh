@@ -1,5 +1,5 @@
 # Обзор сети: быстрый подбор по расширенному набору + сводка. Аргумент — метка сети.
-M=/data/adb/modules/vpn-to-hotspot-usb
+M=/data/adb/modules/native-vpn
 SITES="www.youtube.com i.ytimg.com discord.com gateway.discord.gg x.com www.facebook.com www.instagram.com rutracker.org www.linkedin.com medium.com www.patreon.com soundcloud.com ya.ru www.google.com"
 sh $M/webctl.sh zscan-start quick "$SITES" >/dev/null
 sleep 2; i=0; while [ $i -lt 120 ]; do sh $M/webctl.sh zscan-status | grep -q alive=0 && break; sleep 3; i=$((i+1)); done

@@ -1,4 +1,4 @@
-M=/data/adb/modules/vpn-to-hotspot-usb; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts
+M=/data/adb/modules/native-vpn; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts
 iptables -t nat -I OUTPUT 1 -m owner --uid-owner 0 -p tcp -j RETURN
 iptables -t mangle -I VPN_ZAPRET 1 -m owner --uid-owner 0 -j RETURN 2>/dev/null
 for n in www.instagram.com scontent.cdninstagram.com www.facebook.com static.xx.fbcdn.net; do

@@ -1,4 +1,4 @@
-# Приложение «VPN Tether» (app/, GPL-3.0).
+# Приложение «Native VPN» (app/, GPL-3.0).
 # Подпись: секреты VT_KEYSTORE_B64 (keystore в base64), VT_KEYSTORE_PASS, VT_KEY_ALIAS
 # (+ VT_KEY_PASS, если пароль ключа другой).
 # Без них APK подписан отладочным ключом раннера — ставится, но поверх такого
@@ -72,7 +72,7 @@ jobs:
         run: |
           v=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
           mkdir -p out
-          cp app/build/outputs/apk/release/VPN_Tether-release.apk "out/VPN_Tether_v$v.apk"
+          cp app/build/outputs/apk/release/Native_VPN-release.apk "out/Native_VPN_v$v.apk"
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           # проверка отдельно от вывода: через | head код ошибки apksigner терялся бы
           "$bt"/apksigner verify out/*.apk

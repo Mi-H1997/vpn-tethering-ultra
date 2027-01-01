@@ -61,7 +61,7 @@
 Контрольные суммы (sha256) — в `module/bin/*.SOURCE`, у `nfqws2` — в `module/zapret2/SOURCE.txt`. На телефоне:
 
 ```sh
-su -c 'cd /data/adb/modules/vpn-to-hotspot-usb/bin && sha256sum *-arm* curl 2>/dev/null'
+su -c 'cd /data/adb/modules/native-vpn/bin && sha256sum *-arm* curl 2>/dev/null'
 ```
 
 `curl` после установки называется просто `curl`, без архитектуры в имени.

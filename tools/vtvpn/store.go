@@ -209,7 +209,7 @@ func (s *Store) removeServers(match func(Server) bool) int {
 type Conf map[string]string
 
 func loadConf() Conf {
-	c := Conf{"MYVPN_ENABLE": "0", "MYVPN_PHONE": "1", "MYVPN_APPS_MODE": "excl", "MYVPN_APPS": "", "MYVPN_RU": "0", "MYVPN_FAKEIP": "1", "MYVPN_DNS": "https://1.1.1.1/dns-query",
+	c := Conf{"MYVPN_ENABLE": "0", "MYVPN_PHONE": "1", "MYVPN_APPS_MODE": "excl", "MYVPN_APPS": "", "MYVPN_RU": "0", "MYVPN_FAKEIP": "1", "MYVPN_ADBLOCK": "1", "MYVPN_DNS": "https://1.1.1.1/dns-query",
 		"MYVPN_FRAGMENT": "0", "MYVPN_FALLBACK": "1", "MYVPN_SUB_HOURS": "12", "LOG_VERBOSE": "0", "DNS_BOOTSTRAP": "77.88.8.8:53 1.1.1.1:53 8.8.8.8:53"}
 	b, err := os.ReadFile(envOr("VPN_TETHER_CONF", "/data/adb/vpn_tether.conf"))
 	if err != nil {

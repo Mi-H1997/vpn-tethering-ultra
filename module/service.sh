@@ -839,6 +839,12 @@
 # v1.0.1 (форк Mi-H1997, 01.01) — свой VPN без паузы на DNS: MYVPN_FAKEIP (tools/vtvpn/config.go: fakeOK, fakeRules), адреса
 #   198.18.0.0/15 живут только в tun77, host_ip4 (lib/myvpn.sh) — настоящий адрес для WARP. Правила VPN сверяются целиком,
 #   настройки пишутся атомарно (flock 8 8>&9: mksh не отдаёт программам fd > 2 из exec).
+# Native VPN v1.0.0 (fennec, 01.01.2027) — отдельный модуль на основе VPN Tethering Ultra (автор Kubarev, GPL-3.0) и сборки 1.0.1
+#   форка Mi-H1997. Новый id native-vpn и пакет приложения io.fennec.nativevpn, нумерация и versionCode заново, с 1.0.0 и 1.
+#   Настройки прежние: /data/adb/vpn_tether*; старый модуль при установке убирает customize.sh.
+#   Блокировка рекламы MYVPN_ADBLOCK (tools/vtvpn/config.go: adSet): список dns/ads.srs, имя — «нет такого», соединение — отказ.
+#   Подписки с профилями Xray (Happ, v2rayNG): группа серверов с выбором самого быстрого и запасные (tools/vtvpn/xray.go);
+#   панели, которые отвечают только знакомым программам, — вторая попытка с именем ядра.
 # ============================================================================
 # ============================================================================
 
@@ -1324,6 +1330,7 @@ MYVPN_APPS_MODE="excl"  # excl — все приложения, кроме MYVPN
 MYVPN_APPS=""           # пакеты через пробел, клон — pkg@N
 MYVPN_RU=0              # 1 — российские сайты и адреса мимо VPN
 MYVPN_FAKEIP=1         # 1 — сайты открываются без ожидания DNS через туннель (fake-IP); не действует при MYVPN_RU=1, своём MYVPN_DNS и режиме only
+MYVPN_ADBLOCK=1         # 1 — рекламные и следящие узлы (dns/ads.srs) закрыты у всех, кто идёт через свой VPN: телефон и раздача
 MYVPN_DNS="https://1.1.1.1/dns-query"   # DNS через туннель: https://…, tls://… или адрес
 MYVPN_FRAGMENT=0        # дробить первый пакет TLS к серверу: 0 — нет, 1 — на записи TLS, 2 — на пакеты TCP (медленнее)
 MYVPN_FALLBACK=1        # 1 — сервер молчит и после перезапуска ядра: взять запасной, самый быстрый из отвечающих
@@ -1463,7 +1470,7 @@ _conf_set() {   # _conf_set KEY VALUE  (KEY уже из белого списк�
     case "$key" in
         VT_PAUSE|DNSPROXY_ENABLE|DNS_GEO_STRICT|DNS_GEO_AUTO|DNS_PHONE|KILL_SWITCH|KILL_SWITCH_STRICT|NET_PROFILE_ADAPTIVE|STATUS_IN_DESCRIPTION|\
         DNS_VIA_ZAPRET|ZAPRET_ENABLE|ZAPRET_PHONE|ZAPRET_QUIC_BLOCK|ZAPRET_QUIC_FAKE|QUIC_BLOCK_YT|QUIC_YT_FAKE|ZAPRET_PER_NET|DNS_META_EU|DNS_RU|YT_GGC_BLOCK|\
-        MYVPN_ENABLE|MYVPN_PHONE|MYVPN_RU|MYVPN_FAKEIP|MYVPN_FALLBACK|LOG_VERBOSE|OPERA_ENABLE|OPERA_TELEGRAM|TG_WS|OPERA_GOOGLE|OPERA_PHONE|OPERA_TETHER|YT_DEAD_FAILFAST|YT_WSSIZE_RAMP|YT_RAMP_REQ|YT_RACE|YT_QRACE|YT_RACE_TETHER|META_SWAP|ZAPRET_WATCHDOG|ZAPRET_AUTOPICK|TETHER_STEALTH|TETHER_TTL_STRICT|TETHER_TTL_FIX|ZAPRET_ALT|WARP_ENABLE|WARP_GOOGLE|WARP_TELEGRAM|WARP_PHONE|WARP_TETHER|WARP_SPEED_HIST|WARP_STICK|WARP_VIA_FX|WARP_CHAIN_SKIP_TG|WARP_MASQUE_H2|OPERA_FX_QUIC|WARP_ALL_PHONE|WARP_ALL_TETHER|WARP_ALL_RU|WARP_TCPDEAD|OPERA_ALL_PHONE|OPERA_ALL_TETHER|OPERA_ALL_RU)
+        MYVPN_ENABLE|MYVPN_PHONE|MYVPN_RU|MYVPN_FAKEIP|MYVPN_ADBLOCK|MYVPN_FALLBACK|LOG_VERBOSE|OPERA_ENABLE|OPERA_TELEGRAM|TG_WS|OPERA_GOOGLE|OPERA_PHONE|OPERA_TETHER|YT_DEAD_FAILFAST|YT_WSSIZE_RAMP|YT_RAMP_REQ|YT_RACE|YT_QRACE|YT_RACE_TETHER|META_SWAP|ZAPRET_WATCHDOG|ZAPRET_AUTOPICK|TETHER_STEALTH|TETHER_TTL_STRICT|TETHER_TTL_FIX|ZAPRET_ALT|WARP_ENABLE|WARP_GOOGLE|WARP_TELEGRAM|WARP_PHONE|WARP_TETHER|WARP_SPEED_HIST|WARP_STICK|WARP_VIA_FX|WARP_CHAIN_SKIP_TG|WARP_MASQUE_H2|OPERA_FX_QUIC|WARP_ALL_PHONE|WARP_ALL_TETHER|WARP_ALL_RU|WARP_TCPDEAD|OPERA_ALL_PHONE|OPERA_ALL_TETHER|OPERA_ALL_RU)
             case "$val" in 0|1) ;; *) ok=0 ;; esac ;;
         ZAPRET_WATCHDOG_MIN)
             case "$val" in ''|*[!0-9]*) ok=0 ;; *) [ "$val" -ge 5 ] && [ "$val" -le 240 ] || ok=0 ;; esac ;;
@@ -1576,7 +1583,7 @@ load_user_conf() {
 }
 
 # Ключи, которые можно задать в vpn_tether.conf (и из WebUI)
-CONF_KEYS="VT_PAUSE DNSPROXY_ENABLE DNS_DIRECT DNS_VPN DNS_PHONE DNS_UPSTREAMS DNS_FALLBACKS DNS_GEO_UPSTREAMS DNS_GEO_DOMAINS DNS_GEO_STRICT DNS_GEO_MODE DNS_GEO_AUTO DNS_VPN_UPSTREAMS DNS_BOOTSTRAP DNS_HEALTH_INTERVAL DNS_HEALTH_RECOVER KILL_SWITCH KILL_SWITCH_STRICT NET_PROFILE_ADAPTIVE STATUS_IN_DESCRIPTION QUIC_BLOCK_APPS QUIC_BLOCK_YT QUIC_YT_FAKE ZAPRET_ENABLE ZAPRET2_STRATEGY ZAPRET2_ARGS ZAPRET2_FAKE_SNI ZAPRET_MODE ZAPRET_PHONE ZAPRET_QUIC_BLOCK ZAPRET_QUIC_FAKE ZAPRET_EXCL_APPS ZAPRET_PER_NET DNS_META_EU DNS_META_ECS DNS_META_UPSTREAMS DNS_RU DNS_VIA_ZAPRET YT_GGC_BLOCK YT_DEAD_FAILFAST YT_WSSIZE_RAMP YT_RAMP_REQ YT_RAMP_HOURS YT_RACE YT_QRACE YT_RACE_TETHER META_SWAP YT_RETRY_MAX ZAPRET_WATCHDOG ZAPRET_AUTOPICK ZAPRET_WATCHDOG_MIN TETHER_STEALTH TETHER_TTL_STRICT TETHER_TTL_FIX ZAPRET_ALT ZAPRET_ALT_MIN ZAPRET_AUTO_FAIL WARP_ENABLE WARP_CONF WARP_I1 WARP_ENGINE WARP_COUNTRY WARP_MASQUE_SNI WARP_MASQUE_PORT WARP_MASQUE_H2 WARP_CHAIN WARP_CHAIN_SKIP WARP_VIA_FX WARP_CHAIN_SKIP_TG WARP_STRICT WARP_STICK WARP_GOOGLE WARP_TELEGRAM WARP_APPS WARP_DOMAINS WARP_PHONE WARP_TETHER WARP_SPEED_HIST WARP_ALL_PHONE WARP_ALL_TETHER WARP_ALL_RU WARP_UP_MBIT WARP_UP_CHAIN_MBIT WARP_TCPDEAD WARP_WL WARP_ALL_EXCL OPERA_ALL_PHONE OPERA_ALL_TETHER OPERA_ALL_RU OPERA_ENABLE OPERA_FX_COUNTRY OPERA_FX_QUIC OPERA_DOMAINS OPERA_TELEGRAM OPERA_GOOGLE OPERA_APPS OPERA_PHONE OPERA_TETHER TG_WS TG_WS_FRONT TETHER_RELAY MYVPN_ENABLE MYVPN_PHONE MYVPN_APPS_MODE MYVPN_APPS MYVPN_RU MYVPN_FAKEIP MYVPN_DNS MYVPN_FRAGMENT MYVPN_FALLBACK MYVPN_SUB_HOURS LOG_VERBOSE"
+CONF_KEYS="VT_PAUSE DNSPROXY_ENABLE DNS_DIRECT DNS_VPN DNS_PHONE DNS_UPSTREAMS DNS_FALLBACKS DNS_GEO_UPSTREAMS DNS_GEO_DOMAINS DNS_GEO_STRICT DNS_GEO_MODE DNS_GEO_AUTO DNS_VPN_UPSTREAMS DNS_BOOTSTRAP DNS_HEALTH_INTERVAL DNS_HEALTH_RECOVER KILL_SWITCH KILL_SWITCH_STRICT NET_PROFILE_ADAPTIVE STATUS_IN_DESCRIPTION QUIC_BLOCK_APPS QUIC_BLOCK_YT QUIC_YT_FAKE ZAPRET_ENABLE ZAPRET2_STRATEGY ZAPRET2_ARGS ZAPRET2_FAKE_SNI ZAPRET_MODE ZAPRET_PHONE ZAPRET_QUIC_BLOCK ZAPRET_QUIC_FAKE ZAPRET_EXCL_APPS ZAPRET_PER_NET DNS_META_EU DNS_META_ECS DNS_META_UPSTREAMS DNS_RU DNS_VIA_ZAPRET YT_GGC_BLOCK YT_DEAD_FAILFAST YT_WSSIZE_RAMP YT_RAMP_REQ YT_RAMP_HOURS YT_RACE YT_QRACE YT_RACE_TETHER META_SWAP YT_RETRY_MAX ZAPRET_WATCHDOG ZAPRET_AUTOPICK ZAPRET_WATCHDOG_MIN TETHER_STEALTH TETHER_TTL_STRICT TETHER_TTL_FIX ZAPRET_ALT ZAPRET_ALT_MIN ZAPRET_AUTO_FAIL WARP_ENABLE WARP_CONF WARP_I1 WARP_ENGINE WARP_COUNTRY WARP_MASQUE_SNI WARP_MASQUE_PORT WARP_MASQUE_H2 WARP_CHAIN WARP_CHAIN_SKIP WARP_VIA_FX WARP_CHAIN_SKIP_TG WARP_STRICT WARP_STICK WARP_GOOGLE WARP_TELEGRAM WARP_APPS WARP_DOMAINS WARP_PHONE WARP_TETHER WARP_SPEED_HIST WARP_ALL_PHONE WARP_ALL_TETHER WARP_ALL_RU WARP_UP_MBIT WARP_UP_CHAIN_MBIT WARP_TCPDEAD WARP_WL WARP_ALL_EXCL OPERA_ALL_PHONE OPERA_ALL_TETHER OPERA_ALL_RU OPERA_ENABLE OPERA_FX_COUNTRY OPERA_FX_QUIC OPERA_DOMAINS OPERA_TELEGRAM OPERA_GOOGLE OPERA_APPS OPERA_PHONE OPERA_TETHER TG_WS TG_WS_FRONT TETHER_RELAY MYVPN_ENABLE MYVPN_PHONE MYVPN_APPS_MODE MYVPN_APPS MYVPN_RU MYVPN_FAKEIP MYVPN_ADBLOCK MYVPN_DNS MYVPN_FRAGMENT MYVPN_FALLBACK MYVPN_SUB_HOURS LOG_VERBOSE"
 # Убранные ключи: в старом конфиге — молча мимо, без «неизвестный ключ» (15.11)
 CONF_RETIRED="YT_DEAD_WARP YT_SLOW_RETRY OPERA_ENGINE OPERA_COUNTRY OPERA_API_PROXY ZAPRET_ENGINE ZAPRET_STRATEGY ZAPRET_ARGS"
 # Значения по умолчанию — снимок до чтения файла: при перечитывании (WebUI)
@@ -1726,11 +1733,11 @@ is_our_daemon() {
     # узнавали: лог открыт только на время записи, а MODULE_DIR здесь ещё не
     # задан (cwd сравнивался с пустой строкой) — и второй экземпляр забирал lock.
     case "$cmd" in
-        *"/vpn-to-hotspot-usb/service.sh"|*"/vpn-to-hotspot-usb/service.sh ") return 0 ;;
+        *"/native-vpn/service.sh"|*"/native-vpn/service.sh ") return 0 ;;
     esac
 
     # «status» без пути ловил любой процесс с таким файлом
-    if ls -l "/proc/$pid/fd" 2>/dev/null | grep -qE "vpn_tether\.log|vpn-to-hotspot-usb/status"; then
+    if ls -l "/proc/$pid/fd" 2>/dev/null | grep -qE "vpn_tether\.log|native-vpn/status"; then
         return 0
     fi
     
@@ -1809,14 +1816,14 @@ MODDIR="${0%/*}"
 if [ -f "$MODDIR/module.prop" ]; then
     MODULE_DIR="$MODDIR"
 else
-    for _d in /data/adb/modules/vpn-to-hotspot-usb /data/adb/ksu/modules/vpn-to-hotspot-usb; do
+    for _d in /data/adb/modules/native-vpn /data/adb/ksu/modules/native-vpn; do
         if [ -f "$_d/module.prop" ]; then
             MODULE_DIR="$_d"
             break
         fi
     done
 fi
-: "${MODULE_DIR:=/data/adb/modules/vpn-to-hotspot-usb}"
+: "${MODULE_DIR:=/data/adb/modules/native-vpn}"
 
 FLAG_FILE="$MODULE_DIR/vpn_tether_enabled"
 STATUS_FILE="$MODULE_DIR/status"
@@ -2242,7 +2249,7 @@ trap 'cleanup_on_exit' TERM INT
 # Прошлый лог не затираем: после ребута он — единственный след того, что
 # случилось (20.10 так потеряли "iif netd|wlan2")
 [ -s "$LOG_FILE" ] && mv -f "$LOG_FILE" "$LOG_FILE.prev" 2>/dev/null
-echo "=== VPN Tether v1.0.1 Started $(date) ===" > "$LOG_FILE"
+echo "=== Native VPN v1.0.0 Started $(date) ===" > "$LOG_FILE"
 
 log "Daemon started with PID $$"
 # googlevideo.com напрямую — только через обход: до запуска nfqws DROP (YT_HOLD_MAX, снимает yt_hold_check)

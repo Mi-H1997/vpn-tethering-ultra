@@ -111,13 +111,26 @@ set_perm_recursive "$MODPATH/lib" 0 0 0755 0644
 # WARP: скрипт конфигов зовёт webctl.sh через sh — исполняемость не нужна
 set_perm_recursive "$MODPATH/warp" 0 0 0755 0644
 
+# Прежний модуль (VPN Tethering Ultra, исходный или форк): вместе они правят одни и те же правила и настройки.
+# Помечаем его на удаление. Его uninstall.sh пустой: через минуту после загрузки он вернул бы
+# аппаратное ускорение раздачи и стёр временные файлы уже у нового модуля. Настройки /data/adb/vpn_tether* общие, остаются
+OLD_FOUND=0
+for d in /data/adb/modules/vpn-to-hotspot-usb /data/adb/modules_update/vpn-to-hotspot-usb; do
+    [ -d "$d" ] || continue
+    printf '#!/system/bin/sh\nexit 0\n' > "$d/uninstall.sh"
+    touch "$d/disable" "$d/remove"
+    OLD_FOUND=1
+done
+[ "$OLD_FOUND" = 1 ] && ui_print "- Прежний модуль VPN Tethering Ultra уйдёт при перезагрузке, настройки и серверы остаются" && \
+    ui_print "  Старое приложение VPN Tether удалите сами: с новым модулем оно не работает"
+
 # Настройки пользователя — вне папки модуля, чтобы переживали обновления.
 # Существующий файл не трогаем.
 CONF=/data/adb/vpn_tether.conf
 if [ ! -f "$CONF" ]; then
     cat > "$CONF" <<'EOF'
 # ============================================================
-#  Настройки VPN Tether
+#  Настройки Native VPN
 #  Применяются после перезагрузки телефона.
 #  Файл переживает обновления модуля.
 #  Строка с # в начале — выключена (действует значение
@@ -192,13 +205,13 @@ else
     fi
 fi
 ui_print " "
-ui_print "VPN Tether — что дальше:"
-ui_print "- Управление и свой VPN: приложение VPN Tether (APK в релизе на GitHub), дайте ему root"
+ui_print "Native VPN — что дальше:"
+ui_print "- Управление и свой VPN: приложение Native VPN (APK в релизе на GitHub), дайте ему root"
 ui_print "- Все настройки: значок модуля в KernelSU/APatch или то же приложение"
 ui_print "- Кнопка Action: переключить раздачу VPN / напрямую"
 ui_print "- Сайты не открываются: вкладка Обход, подбор стратегии"
 ui_print "- Telegram и то, что обход не берёт: вкладка «Выходы», WARP"
 ui_print "- Закрытые разделы 4PDA: вкладка «Выходы», Firefox VPN"
 ui_print "- Что-то сломалось: вкладка Сервис, «Отправить логи»"
-ui_print "- Новости и помощь: t.me/kubarev_mods, тема на 4PDA"
+ui_print "- Помощь: github.com/Mi-H1997/vpn-tethering-ultra"
 ui_print " "

@@ -411,29 +411,48 @@ func fetchSub(u string) ([]Server, subMeta, error) {
 		return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "udp", s)
 	}}}
 	hc := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil, DialContext: d.DialContext, TLSClientConfig: &tls.Config{RootCAs: roots()}, ForceAttemptHTTP2: true}}
-	r, err := http.NewRequest("GET", u, nil)
-	if err != nil {
-		return nil, m, fmt.Errorf("неверный адрес подписки")
-	}
-	r.Header.Set("User-Agent", "VPN-Tether/"+version)
-	x, err := hc.Do(r)
-	if err != nil {
-		if e, ok := err.(*url.Error); ok {
-			err = e.Err // без адреса подписки: он — ключ
+	// Часть панелей отвечает только программам из своего списка, остальным — страницей входа. Поэтому вторая попытка — с именем ядра;
+	// первой её не делаем: от имени зависит формат ответа, у работающих подписок он меняться не должен
+	var p Parsed
+	var x *http.Response
+	for _, ua := range []string{"VPN-Tether/" + version, "VPN-Tether/" + version + " sing-box/1.14.13"} {
+		r, err := http.NewRequest("GET", u, nil)
+		if err != nil {
+			return nil, m, fmt.Errorf("неверный адрес подписки")
 		}
-		return nil, m, fmt.Errorf("подписка не скачалась: %s", netErr(err))
-	}
-	defer x.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(x.Body, 8<<20))
-	if err != nil {
-		return nil, m, fmt.Errorf("подписка не скачалась: %s", netErr(err))
+		r.Header.Set("User-Agent", ua)
+		y, err := hc.Do(r)
+		if err != nil {
+			if e, ok := err.(*url.Error); ok {
+				err = e.Err // без адреса подписки: он — ключ
+			}
+			return nil, m, fmt.Errorf("подписка не скачалась: %s", netErr(err))
+		}
+		b, err := io.ReadAll(io.LimitReader(y.Body, 8<<20))
+		y.Body.Close()
+		if err != nil {
+			return nil, m, fmt.Errorf("подписка не скачалась: %s", netErr(err))
+		}
+		x, p = y, Parsed{}
+		if y.StatusCode != 200 {
+			continue
+		}
+		if isHTML(y.Header.Get("Content-Type"), b) {
+			p.Bad = []string{"HTML"}
+			continue
+		}
+		if p = parseText(string(b)); len(p.Servers) > 0 {
+			break
+		}
 	}
 	if x.StatusCode != 200 {
 		return nil, m, fmt.Errorf("подписка: сервер ответил HTTP %d", x.StatusCode)
 	}
-	p := parseText(string(b))
 	if len(p.Servers) == 0 {
-		if len(p.Bad) > 0 && p.Bad[0] == "Clash YAML" {
+		switch {
+		case len(p.Bad) > 0 && p.Bad[0] == "HTML":
+			return nil, m, fmt.Errorf("по этой ссылке открывается веб-страница, а не подписка — проверьте ссылку")
+		case len(p.Bad) > 0 && p.Bad[0] == "Clash YAML":
 			return nil, m, fmt.Errorf("подписка в формате Clash YAML не поддерживается — возьмите ссылку для v2rayNG или sing-box")
 		}
 		return nil, m, fmt.Errorf("в подписке нет серверов")
@@ -469,6 +488,11 @@ func fetchSub(u string) ([]Server, subMeta, error) {
 		return nil, m, err
 	}
 	return p.Servers, m, nil
+}
+
+func isHTML(ct string, b []byte) bool {
+	t := strings.ToLower(strings.TrimSpace(string(b[:min(len(b), 256)])))
+	return strings.HasPrefix(ct, "text/html") && !strings.Contains(t, "://") || strings.HasPrefix(t, "<!doctype") || strings.HasPrefix(t, "<html")
 }
 
 func updateSub(id string) error {

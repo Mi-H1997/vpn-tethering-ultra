@@ -1,4 +1,4 @@
-M=/data/adb/modules/vpn-to-hotspot-usb; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts; Q=205
+M=/data/adb/modules/native-vpn; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts; Q=205
 G=$M/zapret/tls_clienthello_www_google_com.bin
 iptables -t nat -I OUTPUT 1 -m owner --uid-owner 0 -p tcp -j RETURN
 iptables -t mangle -I VPN_ZAPRET 1 -m owner --uid-owner 0 -j RETURN 2>/dev/null

@@ -1,4 +1,4 @@
-package io.github.jagkubarev.vpntether;
+package io.fennec.nativevpn;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -39,8 +39,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * «Все настройки модуля»: WebUI VPN Tethering Ultra без менеджера KernelSU. Страница
- * /data/adb/modules/vpn-to-hotspot-usb/webroot/ читается через root и отдаётся
+ * «Все настройки модуля»: WebUI Native VPN без менеджера KernelSU. Страница
+ * /data/adb/modules/native-vpn/webroot/ читается через root и отдаётся
  * WebView по https://mui.kernelsu.org/ (тот же адрес, что у KernelSU, — тот же
  * origin для localStorage и «безопасный контекст» для буфера обмена).
  */

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" id="metaScheme" content="light dark">
-<title>VPN Tether</title>
+<title>Native VPN</title>
 <style>
 :root {
   color-scheme: light dark;   /* select, чекбоксы, полосы прокрутки — в тон теме */
@@ -562,7 +562,7 @@ details.sect > summary:active { background: var(--input); }
 <body>
 <div id="xmasG" aria-hidden="true"></div><div id="xmasS" aria-hidden="true"></div>
 
-<h1><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.93 13.33a10 10 0 0 1 14.14 0"/><path d="M8.46 16.86a5 5 0 0 1 7.08 0"/><circle cx="12" cy="20.4" r="1.7" fill="currentColor" stroke="none"/><path d="M12 2.5v4M9.6 4.9 12 2.5l2.4 2.4"/></svg></span><span class="ttl">VPN Tether</span><small id="ver"></small></h1>
+<h1><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.93 13.33a10 10 0 0 1 14.14 0"/><path d="M8.46 16.86a5 5 0 0 1 7.08 0"/><circle cx="12" cy="20.4" r="1.7" fill="currentColor" stroke="none"/><path d="M12 2.5v4M9.6 4.9 12 2.5l2.4 2.4"/></svg></span><span class="ttl">Native VPN</span><small id="ver"></small></h1>
 
 <section class="tab" data-tab="home">
 <div class="card" id="updCard" hidden style="margin-bottom:12px">
@@ -1493,7 +1493,7 @@ details.sect > summary:active { background: var(--input); }
   <details>
     <summary>Вход файлом с компьютера</summary>
     <div class="row col" style="border-top:0;padding-top:0">
-      <div class="txt"><div class="s">Файл нужен, если приложения VPN Tether нет: в нём вход прямо с телефона.<br><br>1. На компьютере войдите в аккаунт Mozilla в Firefox и один раз включите там VPN.<br>2. Откройте about:support → «Папка профиля» → «Открыть папку».<br>3. Перенесите на телефон файл signedInUser.json и выберите его здесь.<br><br>В файле — ключ от вашего аккаунта: никому не отправляйте и удалите копию с телефона после входа. Модуль берёт из него только сессию, без почты. Выйдете из аккаунта в Firefox на компьютере — вход пропадёт и здесь.</div></div>
+      <div class="txt"><div class="s">Файл нужен, если приложения Native VPN нет: в нём вход прямо с телефона.<br><br>1. На компьютере войдите в аккаунт Mozilla в Firefox и один раз включите там VPN.<br>2. Откройте about:support → «Папка профиля» → «Открыть папку».<br>3. Перенесите на телефон файл signedInUser.json и выберите его здесь.<br><br>В файле — ключ от вашего аккаунта: никому не отправляйте и удалите копию с телефона после входа. Модуль берёт из него только сессию, без почты. Выйдете из аккаунта в Firefox на компьютере — вход пропадёт и здесь.</div></div>
     </div>
   </details>
   <div class="row col" data-dep="OPERA_ENABLE">
@@ -1660,7 +1660,7 @@ details.sect > summary:active { background: var(--input); }
   </div>
   <div class="row col">
     <div class="txt"><div class="t">Оформление</div>
-      <div class="s">Сразу, без «Применить». Запоминается отдельно в этом окне: у WebUI в KernelSU и у приложения VPN Tether выбор свой.</div></div>
+      <div class="s">Сразу, без «Применить». Запоминается отдельно в этом окне: у WebUI в KernelSU и у приложения Native VPN выбор свой.</div></div>
     <div class="seg" id="themeSeg" role="radiogroup" aria-label="Оформление" style="margin-top:10px"><button data-t="" role="radio">Системная</button><button data-t="light" role="radio">Светлая</button><button data-t="dark" role="radio">Тёмная</button></div>
   </div>
   <div class="row" id="xmasRow" style="display:none">
@@ -1695,7 +1695,7 @@ details.sect > summary:active { background: var(--input); }
 
 <h2>Автор и помощь</h2>
 <div class="card links" id="links"></div>
-<p class="foot" id="foot">VPN Tether, Kubarev</p>
+<p class="foot" id="foot">Native VPN</p>
 </section>
 
 <nav class="tabbar" id="tabbar"><div class="in">
@@ -1737,7 +1737,7 @@ details.sect > summary:active { background: var(--input); }
 
 <script>
 'use strict';
-const MOD = '/data/adb/modules/vpn-to-hotspot-usb';
+const MOD = '/data/adb/modules/native-vpn';
 const CTL = 'sh ' + MOD + '/webctl.sh';
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
@@ -1950,7 +1950,7 @@ function renderStatus(s) {
   renderWinHint();
   if ((s.dns_alt || '') + '|' + (s.dns_upstream || '') !== DNS_ST_KEY) { DNS_ST_KEY = (s.dns_alt || '') + '|' + (s.dns_upstream || ''); renderDnsLists(); }
   $('#ver').textContent = s.module_version || '';
-  $('#foot').textContent = 'VPN Tether ' + (s.module_version || '') + ', Kubarev';
+  $('#foot').textContent = 'Native VPN ' + (s.module_version || '') + ', fennec. На основе модуля Kubarev';
   renderRe(s);
   const dot = $('#heroDot'), title = $('#heroTitle'), sub = $('#heroSub'), btn = $('#toggleBtn');
   const names = friendly(s.ifaces);
@@ -3482,14 +3482,14 @@ function fxQuota(t) {
   return (m[2] === '0' ? 'Лимит кончился: ' + gb(+m[1]) + ' ГБ' : 'Трафик: осталось ' + gb(+m[2]) + ' из ' + gb(+m[1]) + ' ГБ') +
     (+m[3] ? ', сброс ' + new Date(+m[3] * 1000).toLocaleDateString('ru', { day: 'numeric', month: 'long' }) : '') + '.';
 }
-const FX_WEB = HAS_KSU && typeof ksu.fxLogin === 'function';   // окно входа есть только в приложении VPN Tether
+const FX_WEB = HAS_KSU && typeof ksu.fxLogin === 'function';   // окно входа есть только в приложении Native VPN
 // нет окна входа: страница открыта в менеджере root или в приложении до 1.1.0 — мост у них одинаковый, судим по установленному
 function fxNoWeb() {
   let v = 0;
-  try { v = +(JSON.parse(ksu.getPackagesInfo('["io.github.jagkubarev.vpntether"]'))[0] || {}).versionCode || 0; } catch (e) { /* не узнать — как «нет приложения» */ }
-  if (v >= 2) { toast('Вход — в приложении VPN Tether: откройте модуль в нём'); return; }
-  if (confirm((v ? 'Обновите приложение VPN Tether: вход в аккаунт Mozilla есть с версии 1.1.0.'
-    : 'Здесь страница входа Mozilla не откроется: нужно приложение VPN Tether 1.1.0 или новее. Установите его, дайте ему root и войдите там.') +
+  try { v = +(JSON.parse(ksu.getPackagesInfo('["io.fennec.nativevpn"]'))[0] || {}).versionCode || 0; } catch (e) { /* не узнать — как «нет приложения» */ }
+  if (v >= 1) { toast('Вход — в приложении Native VPN: откройте модуль в нём'); return; }
+  if (confirm((v ? 'Обновите приложение Native VPN.'
+    : 'Здесь страница входа Mozilla не откроется: нужно приложение Native VPN 1.1.0 или новее. Установите его, дайте ему root и войдите там.') +
     ' Открыть страницу загрузки? Нужен файл VPN_Tether_….apk.')) openLink('https://github.com/Mi-H1997/vpn-tethering-ultra/releases/latest');
 }
 // флажок в списках стран: две буквы кода -> знаки флага; в подписях (optText) — название без него
@@ -3602,7 +3602,7 @@ async function fxStatus() {
   const qt = FX_SESS === 'yes' ? fxQuota((r.out || '').trim().replace(/^OK yes ?/, '')) : '';
   FX_QT = qt;
   $('#operaQuota').textContent = qt; $('#operaQuota').hidden = !qt;   // и на плитке с выключателем
-  $('#fxSess').textContent = FX_SESS === 'yes' ? 'Вход выполнен. ' + (qt || (CUR.OPERA_ENABLE === '1' ? 'Не подключается — посмотрите причину на плитке вверху.' : 'Firefox VPN можно включить.')) : FX_WEB ? 'Входа нет. Нажмите «Войти»: откроется страница Mozilla.' : 'Входа нет. Войти прямо с телефона можно в приложении VPN Tether 1.1.0 и новее, здесь — только файлом из Firefox на компьютере.';
+  $('#fxSess').textContent = FX_SESS === 'yes' ? 'Вход выполнен. ' + (qt || (CUR.OPERA_ENABLE === '1' ? 'Не подключается — посмотрите причину на плитке вверху.' : 'Firefox VPN можно включить.')) : FX_WEB ? 'Входа нет. Нажмите «Войти»: откроется страница Mozilla.' : 'Входа нет. Войти прямо с телефона можно в приложении Native VPN 1.1.0 и новее, здесь — только файлом из Firefox на компьютере.';
   $('#fxOut').hidden = FX_SESS !== 'yes';
   renderCountry();
   renderOpera(ST);
@@ -4818,12 +4818,9 @@ $('#z2netSel').addEventListener('change', async (ev) => {
   await loadZ2net();
 });
 // ---------------------------------------------------------------- автор и помощь
-const LINKS = { tg: 'https://t.me/kubarev_mods', chat: 'https://t.me/+0PwX1WxG4wYxYTky',
-  '4pda': 'https://4pda.to/forum/index.php?showtopic=1097835&view=findpost&p=142785848', gh: 'https://github.com/JagKubarev/vpn-tethering-ultra' };
-const LINK_ROWS = [['tg', 'Канал в Telegram', 'Новости и релизы', '<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/><path d="M9 13l8-6"/>'],
-  ['chat', 'Чат', 'Вопросы, логи, помощь', '<path d="M4 5h16v11H9l-5 4z"/>'],
-  ['4pda', 'Модуль на 4PDA', 'Описание, обсуждение и инструкции', '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5"/>'],
-  ['gh', 'GitHub', 'Код, релизы, сообщить об ошибке', '<path d="M9 19c-4 1-4-2-6-2m12 4v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6 0C6.8 2.8 5.8 3.1 5.8 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/>']];
+const LINKS = { gh: 'https://github.com/Mi-H1997/vpn-tethering-ultra', orig: 'https://github.com/JagKubarev/vpn-tethering-ultra' };
+const LINK_ROWS = [['gh', 'GitHub', 'Код, релизы, сообщить об ошибке', '<path d="M9 19c-4 1-4-2-6-2m12 4v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6 0C6.8 2.8 5.8 3.1 5.8 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/>'],
+  ['orig', 'Исходный проект', 'VPN Tethering Ultra, автор Kubarev', '<path d="M9 19c-4 1-4-2-6-2m12 4v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6 0C6.8 2.8 5.8 3.1 5.8 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/>']];
 function renderLinks() {
   $('#links').innerHTML = LINK_ROWS.map(([k, t, sub, ic]) => '<div class="row" role="link" tabindex="0" data-link="' + esc(LINKS[k]) + '">' +
     '<span class="lic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + ic + '</svg></span>' +
@@ -4834,7 +4831,7 @@ function renderLinks() {
 async function loadLinks() {
   const r = await ctlBg('links');
   (r.out || '').split('\n').forEach((l) => {
-    const m = /^(tg|chat|4pda|gh)=(https:\/\/(t\.me|4pda\.to|github\.com)\/\S+)$/.exec(l.trim());
+    const m = /^(gh|orig)=(https:\/\/(t\.me|4pda\.to|github\.com)\/\S+)$/.exec(l.trim());
     if (m) LINKS[m[1]] = m[2];
   });
   renderLinks();

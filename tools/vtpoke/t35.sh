@@ -4,7 +4,7 @@
 # TTL 7; cur — vt_soft_crck целиком (как у демона); a5z — 5 ACK + две нулевые подделки и разрез (видеопрофиль).
 # Цели: закрытые сайты, API YouTube, видеостойки (обычные и малого окна). Контроль Google мимо обхода до и после
 [ "$(id -u)" = 0 ] || { echo "не root"; exit 1; }
-M=/data/adb/modules/vpn-to-hotspot-usb; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
+M=/data/adb/modules/native-vpn; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
 O=/data/local/tmp/t35; S=/data/local/tmp/dep/vtpoke
 rm -rf $O; mkdir -p $O; chmod 755 $O; cp $S/vt-preack.lua $O/; chmod 644 $O/vt-preack.lua
 log() { :; }

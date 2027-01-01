@@ -1,4 +1,4 @@
-package io.github.jagkubarev.vpntether
+package io.fennec.nativevpn
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
@@ -79,7 +79,7 @@ fun HomePage(go: (Tab) -> Unit, add: () -> Unit, scan: () -> Unit) {
     Every(4000) { Mod.refreshStatus() }
 
     Column(Modifier.fillMaxSize()) {
-        PageHeader("VPN Tether")
+        PageHeader("Native VPN")
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val empty = servers.loaded && servers.list.isEmpty()
             PowerDial(vpn, speed.down + speed.up, enabled = vpn.on || !empty) { if (vpn.on) Mod.disconnect() else Mod.connect() }

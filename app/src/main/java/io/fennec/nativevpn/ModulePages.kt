@@ -1,4 +1,4 @@
-package io.github.jagkubarev.vpntether
+package io.fennec.nativevpn
 
 import android.content.ActivityNotFoundException
 import android.content.Context

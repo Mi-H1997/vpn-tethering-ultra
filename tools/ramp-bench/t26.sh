@@ -3,7 +3,7 @@
 # сейчас), президентскиегранты.рф, 4pda.to. Сайты из подбора, API YouTube, закачка dl.google.com — потолок
 # скорости (vk.com/rutube.ru в подделке давали 2,5 Мбит/с). Очередь 211, curl uid 1000, порты 47000–47999
 [ "$(id -u)" = 0 ] || { echo "не root"; exit 1; }
-M=/data/adb/modules/vpn-to-hotspot-usb; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
+M=/data/adb/modules/native-vpn; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
 STR=${STR:-universal_v12_gv}
 log() { :; }
 . $M/lib/zapret.sh

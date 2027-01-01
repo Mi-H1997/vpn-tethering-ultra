@@ -22,7 +22,7 @@
 # Стратегия — «z2:<имя файла>» из zapret2/strategies.
 # ============================================================================
 MODDIR="${0%/*}/.."
-[ -f "$MODDIR/service.sh" ] || MODDIR=/data/adb/modules/vpn-to-hotspot-usb
+[ -f "$MODDIR/service.sh" ] || MODDIR=/data/adb/modules/native-vpn
 # Дочерние запросы сканера получают отдельную группу. UID остаётся root для --interface.
 # По ней правила ниже берут только соединения сканера (02.12: по «root, кроме dnsproxy» в очередь кандидата
 # попадали соединения AdGuard к видеосерверам, их рвал сторож YouTube). SCAN_OWN — метка и очередь,

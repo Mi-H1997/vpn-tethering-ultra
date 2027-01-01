@@ -3,7 +3,7 @@
 # ≥2,5 с ничего не шло (ss в netns: lastsnd и lastrcv), с адресом WAN и портом после NAT (из conntrack).
 #   pokernat.sh ИФЕЙС АДРЕС_WAN ФАЙЛ_СЧЁТЧИКА
 S=/data/local/tmp/dep/vtpoke; W=$1; WIP=$2; F=$3
-CT=/data/adb/modules/vpn-to-hotspot-usb/bin/conntrack-arm64; [ -x $CT ] || CT=conntrack
+CT=/data/adb/modules/native-vpn/bin/conntrack-arm64; [ -x $CT ] || CT=conntrack
 while :; do
     ip netns exec vtt ss -tni state established '( dport = :443 )' 2>/dev/null | awk '
         $1 ~ /^[0-9]+$/ && NF >= 4 { l = $3; r = $4; next }

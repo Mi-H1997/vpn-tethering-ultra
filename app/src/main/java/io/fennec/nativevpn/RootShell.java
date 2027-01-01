@@ -1,4 +1,4 @@
-package io.github.jagkubarev.vpntether;
+package io.fennec.nativevpn;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;

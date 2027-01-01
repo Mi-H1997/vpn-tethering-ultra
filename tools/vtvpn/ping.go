@@ -101,7 +101,7 @@ func validate(list []Server) error {
 		// номер outbound -> сервер (у цепочек их несколько, первый — direct)
 		at, idx := 1, -1
 		for i, s := range work {
-			k := 1 + len(s.Extra)
+			k := len(pingOuts(s, i, c))
 			if n < at+k {
 				idx = i
 				break
@@ -201,6 +201,23 @@ func pingChunk(work []Server, timeout time.Duration, res map[string]int) error {
 			return errors.New("ядро не отвечает")
 		}
 	}
+	// у группы меряем всех и берём лучшего: сам выбор ядро сделает позже
+	delay := func(tag string, group bool) int {
+		kind, best := "proxies", -1
+		if group {
+			kind = "group"
+		}
+		st, b := get(fmt.Sprintf("/%s/%s/delay?timeout=%d&url=%s", kind, tag, timeout.Milliseconds(), url.QueryEscape(delayURL)))
+		v := map[string]any{}
+		if st == 200 && json.Unmarshal(b, &v) == nil {
+			for _, x := range v {
+				if ms := num(x); ms > 0 && (best < 0 || ms < best) {
+					best = ms
+				}
+			}
+		}
+		return best
+	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 12)
@@ -212,11 +229,10 @@ func pingChunk(work []Server, timeout time.Duration, res map[string]int) error {
 			defer func() { <-sem }()
 			ms := -1
 			for try := 0; try < 2 && ms < 0; try++ {
-				st, b := get(fmt.Sprintf("/proxies/s%d/delay?timeout=%d&url=%s", i, timeout.Milliseconds(), url.QueryEscape(delayURL)))
-				var v struct{ Delay int }
-				if st == 200 && json.Unmarshal(b, &v) == nil && v.Delay > 0 {
-					ms = v.Delay
-				}
+				ms = delay(fmt.Sprintf("s%d", i), len(s.Group) > 0)
+			}
+			if ms < 0 && len(s.Spare) > 0 {
+				ms = delay(fmt.Sprintf("s%dr", i), len(s.Spare) > 1)
 			}
 			mu.Lock()
 			res[s.ID] = ms

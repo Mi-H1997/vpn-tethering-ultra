@@ -13,7 +13,7 @@ while read n ip port; do
   [ "$n" -ge 2 ] && echo "$n $ip $port" >> $O/cand.txt
 done < $O/cand_all.txt
 echo "candidates (>=2 попыток, ни разу не соединились): $(wc -l < $O/cand.txt)"
-W=$(sed -n 's/^wan=//p' /data/adb/modules/vpn-to-hotspot-usb/status)
+W=$(sed -n 's/^wan=//p' /data/adb/modules/native-vpn/status)
 head -n 40 $O/cand.txt | while read n ip port; do
   d=$(su -g 3999 -c "curl -s -o /dev/null -m 3 --interface $W -w '%{http_code}' http://$ip:$port/" 2>/dev/null)
   ptr=$(/data/adb/ksu/bin/busybox nslookup $ip 2>/dev/null | sed -n 's/.*name = //p; s/^Name:[[:space:]]*//p' | grep -v "^$ip$" | head -1)

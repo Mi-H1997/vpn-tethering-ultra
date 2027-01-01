@@ -1,4 +1,4 @@
-package io.github.jagkubarev.vpntether
+package io.fennec.nativevpn
 
 import org.junit.Assert.*
 import org.junit.Test

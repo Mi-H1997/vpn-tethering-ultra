@@ -1,19 +1,19 @@
 #!/system/bin/sh
 
 # ============================================================================
-# VPN Tether Action Script (кнопка Action в менеджере модулей)
+# Native VPN Action Script (кнопка Action в менеджере модулей)
 # - Переключение VPN / напрямую с подтверждением от демона (ack, не sleep)
 # - Понятный человеку вывод: что сейчас происходит и что будет при нажатии
 # - Статус берётся из полей КЛЮЧ=значение, которые пишет service.sh
 # ============================================================================
 
 # Определяем путь модуля
-for _d in /data/adb/modules/vpn-to-hotspot-usb \
-          /data/adb/ksu/modules/vpn-to-hotspot-usb \
-          /data/adb/magisk/vpn-to-hotspot-usb; do
+for _d in /data/adb/modules/native-vpn \
+          /data/adb/ksu/modules/native-vpn \
+          /data/adb/magisk/native-vpn; do
     [ -d "$_d" ] && MODULE_DIR="$_d" && break
 done
-: "${MODULE_DIR:=/data/adb/modules/vpn-to-hotspot-usb}"
+: "${MODULE_DIR:=/data/adb/modules/native-vpn}"
 
 FLAG_FILE="$MODULE_DIR/vpn_tether_enabled"
 STATUS_FILE="$MODULE_DIR/status"
@@ -33,7 +33,7 @@ is_our_daemon() {
     kill -0 "$pid" 2>/dev/null || return 1
     local cmd=$(cat "/proc/$pid/cmdline" 2>/dev/null | tr '\0' ' ')
     case "$cmd" in
-        *"/vpn-to-hotspot-usb/service.sh"|*"/vpn-to-hotspot-usb/service.sh ") return 0 ;;
+        *"/native-vpn/service.sh"|*"/native-vpn/service.sh ") return 0 ;;
         *sh*|*magisk*|*ksu*) ;;
         *) return 1 ;;
     esac

@@ -7,7 +7,7 @@
 #   q0 — QUIC без подделки (ACCEPT первым в mangle POSTROUTING — мимо обхода демона, своего nfqws2 нет);
 #   t  — TCP с малым окном и видеопрофилем, как у демона на этих стойках
 [ "$(id -u)" = 0 ] || { echo "не root"; exit 1; }
-M=/data/adb/modules/vpn-to-hotspot-usb; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
+M=/data/adb/modules/native-vpn; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
 O=/data/local/tmp/t44; C=/data/local/tmp/t44c/curl
 rm -rf $O; mkdir -p $O; chmod 755 $O
 # каталог модуля uid 1000 не читает — curl рядом

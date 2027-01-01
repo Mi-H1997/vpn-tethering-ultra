@@ -1,8 +1,8 @@
 <div align="center">
 
-# VPN Tethering Ultra
+# Native VPN
 
-**Раздаёт интернет с телефона через VPN или напрямую, с обходом блокировок и шифрованным DNS.**
+**Свой VPN на телефоне с root и раздача интернета через него или напрямую: с блокировкой рекламы, обходом блокировок и шифрованным DNS.**
 
 [![Версия](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FMi-H1997%2Fvpn-tethering-ultra%2Fmain%2Fupdate.json&query=%24.version&label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=2563eb)](https://github.com/Mi-H1997/vpn-tethering-ultra/releases/latest)
 [![Лицензия: GPL-3.0](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-GPL--3.0-blue)](LICENSE)
@@ -36,7 +36,8 @@ Android пускает устройства точки доступа мимо V
 ## Что умеет
 
 - **Раздача через VPN** по Wi-Fi и USB. Если VPN сбоит, устройства не выходят в сеть мимо него.
-- **Свой VPN без отдельного приложения:** ссылки vless, vmess, trojan, ss, hysteria2, socks, http, подписки и JSON sing-box.
+- **Свой VPN без отдельного приложения:** ссылки vless, vmess, trojan, ss, hysteria2, socks, http, подписки, в том числе с профилями Xray, и JSON sing-box.
+- **Блокировка рекламы** в своём VPN: рекламные и следящие узлы закрыты на телефоне и в раздаче. Часть рекламы в YouTube остаётся.
 - **Раздача напрямую** с обходом блокировок. Для каждой сети своя стратегия.
 - **Шифрованный DNS** для телефона и раздачи.
 - **WARP и Firefox VPN** для сайтов, закрытых по адресу. По умолчанию выключены.
@@ -54,29 +55,35 @@ Android 8.0 или новее, arm64 или armv7, root через KernelSU, Mag
 
 1. Скачайте zip и APK из [последнего релиза](https://github.com/Mi-H1997/vpn-tethering-ultra/releases/latest).
 2. Установите zip в менеджере root и перезагрузите телефон.
-3. Установите приложение **VPN Tether** и дайте ему root.
+3. Установите приложение **Native VPN** и дайте ему root.
 4. Нужен свой VPN — добавьте ссылку или подписку и нажмите кнопку на главной.
 5. Включите раздачу Wi-Fi или USB как обычно.
 
 Обновления приходят через менеджер модулей, настройки сохраняются.
+
+**Стоял VPN Tethering Ultra?** Установите Native VPN рядом: старый модуль уйдёт при перезагрузке, серверы и настройки останутся.
+Старое приложение VPN Tether удалите вручную.
 
 ## Если не работает
 
 Посмотрите [вопросы и ответы](docs/faq.md). Не помогло — при включённой раздаче нажмите «Ещё» → «Отправить логи».
 В файле видны сайты, открытые во время сбора, поэтому не выкладывайте его в открытый доступ.
 
-## Связь
+## Автор и основа
 
-Это форк [JagKubarev/vpn-tethering-ultra](https://github.com/JagKubarev/vpn-tethering-ultra). Каналы исходного проекта:
-[Telegram](https://t.me/kubarev_mods), [чат](https://t.me/+0PwX1WxG4wYxYTky),
-[4PDA](https://4pda.to/forum/index.php?showtopic=1097835).
+Native VPN делает fennec ([Mi-H1997](https://github.com/Mi-H1997)). О неполадках пишите в
+[Issues](https://github.com/Mi-H1997/vpn-tethering-ultra/issues).
+
+Модуль основан на [VPN Tethering Ultra](https://github.com/JagKubarev/vpn-tethering-ultra), автор Kubarev: раздача, DNS,
+обход блокировок, WARP и страница настроек сделаны там. В Native VPN добавлены свой VPN, приложение, блокировка рекламы и
+исправления раздачи. Все изменения — в [истории](CHANGELOG.md). Автор исходного проекта к этой сборке отношения не имеет.
 
 ## Для разработчиков
 
 Модуль собирается из папки [`module/`](module/):
 
 ```sh
-cd module && zip -r ../vpn-tethering-ultra.zip .
+cd module && zip -r ../native-vpn.zip .
 ```
 
 [Приложение](app/README.md) · [Программы внутри модуля](docs/binaries.md) ·
@@ -84,16 +91,16 @@ cd module && zip -r ../vpn-tethering-ultra.zip .
 
 ## Лицензия
 
-**GPL-3.0**, © Kubarev, текст в [`LICENSE`](LICENSE). Изменённые версии можно распространять только под той же лицензией,
+**GPL-3.0**, текст в [`LICENSE`](LICENSE). © Kubarev — исходный модуль, © 2026–2027 fennec — изменения и Native VPN. Изменённые версии можно распространять только под той же лицензией,
 с исходниками и с сохранением авторства. Сторонние программы идут [под своими лицензиями](docs/components.md).
 
 ## English
 
 A KernelSU / Magisk / APatch module for rooted Android 8.0+ (arm64, armv7). It shares the phone's connection over Wi-Fi or USB
 **through a VPN** or **directly**, with DPI circumvention and encrypted DNS. A built-in VPN client accepts vless, vmess, trojan,
-ss, hysteria2, socks and http links, subscriptions and sing-box JSON. If the VPN fails, tethered devices do not bypass it.
+ss, hysteria2, socks and http links, subscriptions and sing-box JSON, and can block ad and tracker hosts. If the VPN fails, tethered devices do not bypass it.
 
 Install the zip from [Releases](https://github.com/Mi-H1997/vpn-tethering-ultra/releases/latest) in your root manager, reboot, then
 install the APK and grant it root. The interface and [documentation](docs/settings.md) are in Russian.
-Fork of [JagKubarev/vpn-tethering-ultra](https://github.com/JagKubarev/vpn-tethering-ultra), licensed under GPL-3.0;
+Native VPN by fennec is based on [VPN Tethering Ultra](https://github.com/JagKubarev/vpn-tethering-ultra) by Kubarev, licensed under GPL-3.0;
 [third-party components](docs/components.md) keep their own licences.

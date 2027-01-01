@@ -1,4 +1,4 @@
-package io.github.jagkubarev.vpntether
+package io.fennec.nativevpn
 
 import android.content.Intent
 import android.net.Uri
@@ -190,8 +190,8 @@ private fun Gate(a: Mod.Access) {
                 return@Column
             }
             val (t, d) = when (a) {
-                Mod.Access.NO_ROOT -> "Нужен доступ root" to "KernelSU и APatch: включите VPN Tether в списке «Суперпользователь» менеджера — сами они не спрашивают.\n\nMagisk: нажмите «Разрешить» в окне запроса."
-                Mod.Access.NO_MODULE -> "Модуль не установлен" to "Приложение управляет модулем VPN Tethering Ultra. Установите его в менеджере root и перезагрузите телефон."
+                Mod.Access.NO_ROOT -> "Нужен доступ root" to "KernelSU и APatch: включите Native VPN в списке «Суперпользователь» менеджера — сами они не спрашивают.\n\nMagisk: нажмите «Разрешить» в окне запроса."
+                Mod.Access.NO_MODULE -> "Модуль не установлен" to "Приложение управляет модулем Native VPN. Установите его в менеджере root и перезагрузите телефон."
                 else -> "Модуль старее приложения" to "Обновите модуль до последней версии и перезагрузите телефон: в нём появился свой VPN."
             }
             Text(t, style = ty.headlineSmall, textAlign = TextAlign.Center)

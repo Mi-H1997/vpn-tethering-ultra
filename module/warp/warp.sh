@@ -30,7 +30,7 @@
 # ============================================================================
 
 MODDIR="${0%/*}"; MODDIR="${MODDIR%/warp}"
-[ -f "$MODDIR/service.sh" ] || MODDIR=/data/adb/modules/vpn-to-hotspot-usb
+[ -f "$MODDIR/service.sh" ] || MODDIR=/data/adb/modules/native-vpn
 PATH="$PATH:$MODDIR/bin"; export PATH   # curl: нет системного — свой из модуля
 BB=/data/adb/ksu/bin/busybox
 [ -x "$BB" ] || BB=/data/adb/magisk/busybox

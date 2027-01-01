@@ -3,7 +3,7 @@
 #   строки: host|ip|tcp_connect|direct|zapret; direct/zapret = "http_code time_connect time_appconnect curl_rc"
 # Без обхода — все хосты параллельно; с обходом (nfqws, по умолчанию стратегия
 # модуля fakeddisorder) — только те, где TCP есть, а HTTPS не прошёл.
-M=/data/adb/modules/vpn-to-hotspot-usb; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts; Q=208
+M=/data/adb/modules/native-vpn; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts; Q=208
 G=$M/zapret/tls_clienthello_www_google_com.bin
 STRAT="${2:---dpi-desync=fake,fakeddisorder --dpi-desync-fooling=md5sig --dpi-desync-split-pos=midsld --dpi-desync-fake-tls=@$G}"
 LIST="$1"; D=/data/local/tmp/cc_bs; PAR=${PAR:-10}

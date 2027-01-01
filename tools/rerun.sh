@@ -1,5 +1,5 @@
 # Перепрогон выбранных стратегий N раз (через scan.sh не идём — свой мини-цикл)
-M=/data/adb/modules/vpn-to-hotspot-usb; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts; Z=$M/zapret; Q=204
+M=/data/adb/modules/native-vpn; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts; Z=$M/zapret; Q=204
 G=$Z/tls_clienthello_www_google_com.bin
 echo "link: $(dumpsys wifi | grep -m1 -oE 'RSSI: -?[0-9]+, Link speed: [0-9]+Mbps')"
 echo "ping gw: $(ping -c 10 -i 0.2 -W 1 $(ip route show table $W 2>/dev/null | awk '/default/{print $3; exit}') 2>/dev/null | tail -2 | tr '\n' ' ')"

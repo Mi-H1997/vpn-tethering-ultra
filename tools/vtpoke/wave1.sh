@@ -5,7 +5,7 @@
 # www.google.com мимо обхода. А — curl uid 1000 через обход демона; Б — curl root с группой 3998 (VPN_ZAPRET
 # её пропускает: прямой запрос). AdGuard для обоих — мимо (RETURN в nat OUTPUT)
 [ "$(id -u)" = 0 ] || exit 1
-M=/data/adb/modules/vpn-to-hotspot-usb; O=/data/local/tmp/wave1; rm -rf $O; mkdir -p $O; chmod 777 $O
+M=/data/adb/modules/native-vpn; O=/data/local/tmp/wave1; rm -rf $O; mkdir -p $O; chmod 777 $O
 C=$(command -v curl); R=$O/run.out
 say() { echo "$(date +%T) $*" >> $R; }
 RN="-m owner --uid-owner 1000 -p tcp -j RETURN"; RG="-m owner --gid-owner 3998 -p tcp -j RETURN"

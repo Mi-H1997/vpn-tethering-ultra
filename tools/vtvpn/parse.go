@@ -26,6 +26,8 @@ type Server struct {
 	Link     string `json:"link,omitempty"` // исходная ссылка; у добавленных из JSON её нет
 	Out      obj    `json:"out,omitempty"`
 	Extra    []obj  `json:"extra,omitempty"` // outbound, на которые ссылается detour (ShadowTLS)
+	Group    []obj  `json:"group,omitempty"` // профиль из нескольких серверов: остальные основные, работает самый быстрый
+	Spare    []obj  `json:"spare,omitempty"` // его запасные: когда не отвечает ни один основной
 	Err      string `json:"err,omitempty"`   // почему подключиться нельзя
 	Ping     int    `json:"ping,omitempty"`  // мс; -1 — не ответил; 0 — не проверяли
 	Insecure bool   `json:"insecure,omitempty"`
@@ -217,9 +219,11 @@ func finish(s Server) Server {
 		s.Name = h
 	}
 	s.Name = cut(strings.Join(strings.Fields(s.Name), " "), 80)
-	if t, ok := s.Out["tls"].(obj); ok {
-		if b, _ := t["insecure"].(bool); b {
-			s.Insecure = true
+	for _, o := range append(append([]obj{s.Out}, s.Group...), s.Spare...) {
+		if t, ok := o["tls"].(obj); ok {
+			if b, _ := t["insecure"].(bool); b {
+				s.Insecure = true
+			}
 		}
 	}
 	s.ID = serverID(s)
@@ -239,6 +243,9 @@ func serverID(s Server) string {
 	if len(s.Extra) != 0 {
 		b, _ = json.Marshal([]any{c, s.Extra})
 	}
+	if len(s.Group)+len(s.Spare) != 0 {
+		b, _ = json.Marshal([]any{c, s.Group, s.Spare})
+	}
 	h := sha256.Sum256(append(b, []byte("|"+s.Sub+"|"+s.Err)...))
 	if s.Out == nil {
 		h = sha256.Sum256([]byte(s.Link + "|" + s.Sub))
@@ -254,6 +261,10 @@ func parseJSON(p *Parsed, v any) {
 		}
 	case obj:
 		outs, ok := x["outbounds"].([]any)
+		if ok && isXray(x) {
+			parseXray(p, x)
+			return
+		}
 		if !ok {
 			if _, has := x["type"]; has {
 				addOutbound(p, x, nil)
@@ -271,10 +282,6 @@ func parseJSON(p *Parsed, v any) {
 				}
 				if d, _ := o["detour"].(string); d != "" {
 					used[d] = true
-				}
-				if _, xray := o["protocol"]; xray {
-					p.Bad = append(p.Bad, "JSON Xray (нужен sing-box)")
-					return
 				}
 			}
 		}
@@ -786,7 +793,25 @@ func label(s Server) string {
 			parts = append(parts, "ShadowTLS")
 		}
 	}
+	if n := len(s.Group) + 1; n > 1 {
+		parts = append(parts, plural(n, "сервер", "сервера", "серверов"))
+	}
+	if n := len(s.Spare); n > 0 {
+		parts = append(parts, plural(n, "запасной", "запасных", "запасных"))
+	}
 	return strings.Join(parts, " · ")
+}
+
+func plural(n int, one, few, many string) string {
+	w := many
+	if d := n % 10; n%100 < 11 || n%100 > 14 {
+		if d == 1 {
+			w = one
+		} else if d >= 2 && d <= 4 {
+			w = few
+		}
+	}
+	return fmt.Sprintf("%d %s", n, w)
 }
 
 func hostOf(s Server) string {

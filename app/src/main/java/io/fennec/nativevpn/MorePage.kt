@@ -1,4 +1,4 @@
-package io.github.jagkubarev.vpntether
+package io.fennec.nativevpn
 
 import android.app.Activity
 import android.content.Intent
@@ -90,6 +90,8 @@ fun VpnSettingsPage(back: () -> Unit) {
             SwitchRow("MYVPN_RU", "Российские сайты напрямую", "Адреса .ru, .рф, .su и российские сети идут мимо VPN: быстрее, и сайты не видят зарубежный адрес.")
             Line()
             SwitchRow("MYVPN_FAKEIP", "Быстрое открытие сайтов", "Адрес сайта узнаёт сам сервер, без лишнего запроса через туннель. Не действует вместе с «Российские сайты напрямую», «Только выбранные» и своим DNS.")
+            Line()
+            SwitchRow("MYVPN_ADBLOCK", "Блокировать рекламу", "Закрывает рекламные и следящие узлы на телефоне и в раздаче. Часть рекламы в YouTube останется. Сайт сломался — выключите.")
             Line()
             EditRow("DNS внутри VPN", "https://…, tls://… или адрес сервера.", conf["MYVPN_DNS"] ?: "", "https://1.1.1.1/dns-query", conf.isNotEmpty()) { Mod.set("MYVPN_DNS" to it.trim()) }
         }
@@ -368,10 +370,13 @@ fun AboutPage(back: () -> Unit) {
             StateLine(cs.primary, "Модуль", st["module_version"])
             StateLine(cs.primary, "Ядро sing-box", core)
         }
+        Group("Автор", "Native VPN делает fennec. Основа — модуль VPN Tethering Ultra, автор Kubarev. Лицензия GPL-3.0.") {
+            StateLine(cs.primary, "Разработка", "fennec")
+        }
         Group("Открытый код", "VPN работает на ядре sing-box (GPLv3), обход — на zapret, DNS — на dnsproxy. Своих серверов у проекта нет, сбора данных тоже.") {
             NavRow("Модуль и приложение") { link("https://github.com/Mi-H1997/vpn-tethering-ultra") }
             Line()
-            NavRow("Исходный проект") { link("https://github.com/JagKubarev/vpn-tethering-ultra") }
+            NavRow("Исходный проект, автор Kubarev") { link("https://github.com/JagKubarev/vpn-tethering-ultra") }
             Line()
             NavRow("sing-box") { link("https://github.com/SagerNet/sing-box") }
         }

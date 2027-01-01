@@ -1,4 +1,4 @@
-package io.github.jagkubarev.vpntether
+package io.fennec.nativevpn
 
 data class TetherStatus(val title: String, val detail: String, val warn: Boolean = false)
 

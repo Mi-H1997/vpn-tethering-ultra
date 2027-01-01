@@ -5,7 +5,7 @@
 #   p — vtpoke раз в 3 с, правило notrack демона стоит; q — то же, правило на время варианта снято; c — без пакета.
 # Паузы по --rate (4/m — 15 с, 1/m — 60 с)
 [ "$(id -u)" = 0 ] || { echo "не root"; exit 1; }
-M=/data/adb/modules/vpn-to-hotspot-usb; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
+M=/data/adb/modules/native-vpn; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
 O=/data/local/tmp/t42; S=/data/local/tmp/dep/vtpoke
 rm -rf $O; mkdir -p $O; chmod 755 $O
 log() { :; }

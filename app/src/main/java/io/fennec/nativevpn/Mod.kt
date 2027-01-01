@@ -1,4 +1,4 @@
-package io.github.jagkubarev.vpntether
+package io.fennec.nativevpn
 
 import android.content.Context
 import android.os.SystemClock
@@ -47,8 +47,8 @@ data class Speed(val down: Long = 0, val up: Long = 0, val history: List<Long> =
 
 /** Связь с модулем: всё — через его webctl.sh от root, теми же командами, что у WebUI. */
 object Mod {
-    const val DIR = "/data/adb/modules/vpn-to-hotspot-usb"
-    const val NEED = 33104 // versionCode модуля, в котором появился свой VPN
+    const val DIR = "/data/adb/modules/native-vpn"
+    const val NEED = 1 // versionCode модуля, в котором появился свой VPN
 
     enum class Access { CHECK, NO_ROOT, NO_MODULE, OLD, OK }
 

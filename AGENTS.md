@@ -1,7 +1,7 @@
-# VPN Tethering Ultra — контекст для сессий Codex
+# Native VPN — контекст для сессий Codex
 
-KernelSU/Magisk-модуль (id `vpn-to-hotspot-usb`, автор Kubarev, тема на 4PDA
-`showtopic=1097835`, канал t.me/kubarev_mods). Раздаёт Wi-Fi/USB через VPN телефона или напрямую: kill-switch,
+KernelSU/Magisk-модуль (id `native-vpn`, автор fennec; основа — VPN Tethering Ultra, автор
+Kubarev, GPL-3.0: его имя в module.prop, README, WebUI и «О приложении» не убирать). Раздаёт Wi-Fi/USB через VPN телефона или напрямую: kill-switch,
 свой DNS через dnsproxy (DoH), обход DPI ТСПУ через zapret/nfqws, приёмы для YouTube.
 Лицензия кода — GPL-3.0 (`LICENSE`, копия в `module/LICENSE`).
 
@@ -42,13 +42,12 @@ KernelSU/Magisk-модуль (id `vpn-to-hotspot-usb`, автор Kubarev, те�
 внутренние 3.x-hybrid) не использовать — таблица соответствия в `CHANGELOG.md`.
 
 На каждый релиз меняются **три места** и ставится тег `vX.Y.Z`:
-1. `module/module.prop`: `version=vX.Y.Z` и `versionCode` = X·10000 + Y·100 + Z
-   (сейчас 31800 у v3.18).
-2. Баннер в `service.sh`: `=== VPN Tether vX.Y.Z Started ...`.
+1. `module/module.prop`: `version=vX.Y.Z` и `versionCode` — на 1 больше прежнего (у Native VPN 1.0.0 — 1).
+2. Баннер в `service.sh`: `=== Native VPN vX.Y.Z Started ...`.
 3. Запись в шапке `service.sh` (по хронологии: новая — в конец журнала, перед строкой `# ====`) **и** в `CHANGELOG.md`.
 4. Обновление через менеджер: `update.json` (version, versionCode, zipUrl) и
    `update-changelog.md` в корне, релиз `gh release create vX.Y.Z` с zip
-   `VPN_Tethering_Ultra_vX.Y.Z.zip` (zipUrl указывает на него).
+   `Native_VPN_vX.Y.Z.zip` (zipUrl указывает на него).
 
 ## Среда выполнения (важно)
 

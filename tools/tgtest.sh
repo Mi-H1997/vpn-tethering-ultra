@@ -1,7 +1,7 @@
 # Доступность Telegram напрямую (WAN, мимо VPN) и для сравнения через VPN (tun).
 # DC — захардкоженные адреса клиентов; :80 — HTTP-транспорт MTProto (есть ли
 # данные после connect), :443/:5222 — только TCP connect. Плюс веб (по имени).
-M=/data/adb/modules/vpn-to-hotspot-usb; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts
+M=/data/adb/modules/native-vpn; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts
 cleanup() {
   iptables -w 2 -t mangle -D VPN_ZAPRET -m owner --uid-owner 0 -j RETURN 2>/dev/null
   iptables -w 2 -t nat -D OUTPUT -m owner --uid-owner 0 -p tcp -j RETURN 2>/dev/null

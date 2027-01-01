@@ -1,5 +1,5 @@
 # Полный обзор сети: свежий статус -> провайдер -> подбор (новый критерий) -> Meta через ECS
-M=/data/adb/modules/vpn-to-hotspot-usb; T=/data/local/tmp/zs
+M=/data/adb/modules/native-vpn; T=/data/local/tmp/zs
 echo "SSID: $(dumpsys wifi 2>/dev/null | grep -m1 -oE 'mWifiInfo SSID: [^,]+' | cut -d'"' -f2)"
 W=$(sed -n 's/^wan=//p' $M/status)
 if ! ip -4 addr show "$W" 2>/dev/null | grep -q "inet "; then

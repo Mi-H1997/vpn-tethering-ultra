@@ -31,7 +31,8 @@
 | Путь | Что там |
 |---|---|
 | [`module/`](../module/) | Сам модуль — из этой папки собирается zip |
-| [`app/`](../app/) | Приложение «VPN Tether»: свой VPN, раздача и все страницы модуля (Android 8+) |
+| [`module/dns/ads.srs`](../module/dns/ads.SOURCE) | Список рекламных узлов: SagerNet/sing-geosite (GPL-3.0), исходные данные v2fly/domain-list-community (MIT) |
+| [`app/`](../app/) | Приложение «Native VPN»: свой VPN, раздача и все страницы модуля (Android 8+) |
 | [`docs/settings.md`](settings.md) | Справочник: все настройки, устройство обхода DPI и DNS, файлы и логи |
 | [`docs/binaries.md`](binaries.md) | Программы внутри модуля: зачем каждая, откуда, лицензии и контрольные суммы |
 | [`docs/doh-servers.md`](doh-servers.md) | Каталог DoH-серверов |

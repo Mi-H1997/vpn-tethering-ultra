@@ -4,7 +4,7 @@
 #   c — как у демона; p — то же + vtpoke (голый ACK с чужим seq) в каждое соединение стенда раз в 3 с;
 #   k — то же + TCP keepalive curl раз в 3 с (настоящий, для сравнения). Паузы 15 и 60 с (предел жизни записи ТСПУ)
 [ "$(id -u)" = 0 ] || { echo "не root"; exit 1; }
-M=/data/adb/modules/vpn-to-hotspot-usb; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
+M=/data/adb/modules/native-vpn; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
 O=/data/local/tmp/t34; S=/data/local/tmp/dep/vtpoke
 rm -rf $O; mkdir -p $O; chmod 755 $O
 log() { :; }

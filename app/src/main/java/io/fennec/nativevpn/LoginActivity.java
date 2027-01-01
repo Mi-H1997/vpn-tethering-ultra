@@ -1,4 +1,4 @@
-package io.github.jagkubarev.vpntether;
+package io.fennec.nativevpn;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;

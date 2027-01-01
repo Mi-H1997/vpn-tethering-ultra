@@ -1,7 +1,7 @@
 # Telegram через Cloudflare (схема tg-ws-proxy): WebSocket-апгрейд на
 # https://kwsN.<домен>/apiws напрямую через WAN, без zapret и с ним.
 # 101 = WebSocket до DC Telegram открылся. su -c 'sh tgcf.sh домен...'
-M=/data/adb/modules/vpn-to-hotspot-usb; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts; Q=210
+M=/data/adb/modules/native-vpn; W=$(sed -n 's/^wan=//p' $M/status); CA=/apex/com.android.conscrypt/cacerts; Q=210
 G=$M/zapret/tls_clienthello_www_google_com.bin
 RULE="-o $W -m owner --uid-owner 0 -p tcp --dport 443 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:9 -m mark ! --mark 0x40000000/0x40000000 -j NFQUEUE --queue-num $Q --queue-bypass"
 P=""

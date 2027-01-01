@@ -9,7 +9,7 @@ printf 'ZAPRET_STRATEGY=custom\nZAPRET_ARGS="--dpi-desync=multisplit --dpi-desyn
 printf 'mobile:25002|seqovl||YOTA|note|2026-10-01|--dpi-desync=fake --dpi-desync-fake-tls=@G\nwifi:Home|custom|--dpi-desync=multisplit --dpi-desync-fake-tls=@Q|Home|n|d|\nwifi:Bad|custom|--hostlist=/x|Bad|n|d|\n' > "$F/nets"
 for sh in mksh "busybox sh"; do
   for cf in none conf1 conf2; do
-    T=$(mktemp -d); cp -r "$SRC" "$T/vpn-to-hotspot-usb"; M="$T/vpn-to-hotspot-usb"
+    T=$(mktemp -d); cp -r "$SRC" "$T/native-vpn"; M="$T/native-vpn"
     sed -i "s#^USER_CONF=\"/data/adb/vpn_tether.conf\"#USER_CONF=\"$T/vpn_tether.conf\"#; s#^ZAPRET_NETS_FILE=\"/data/adb/vpn_tether_zapret_nets\"#ZAPRET_NETS_FILE=\"$T/nets\"#" "$M/service.sh"
     grep -q "^USER_CONF=\"$T/" "$M/service.sh" || { echo "подмена USER_CONF не удалась"; exit 9; }
     [ "$cf" = none ] || cp "$S/$cf" "$T/vpn_tether.conf"

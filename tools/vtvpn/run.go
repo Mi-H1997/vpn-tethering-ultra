@@ -614,7 +614,9 @@ func (s *super) session() {
 		// на запасном: раз в 3 мин смотрим, ожил ли свой
 		if s.st.Fallback && time.Since(mainAt) > 3*time.Minute {
 			mainAt = time.Now()
-			if m, err := pingAll([]Server{main}, 6*time.Second); err == nil && m[main.ID] > 0 {
+			own := main
+			own.Spare = nil // ожили ли именно основные
+			if m, err := pingAll([]Server{own}, 6*time.Second); err == nil && m[main.ID] > 0 {
 				oks++
 			} else {
 				oks = 0
@@ -673,6 +675,16 @@ func (s *super) fallbackEnabled() bool {
 
 // spare — запасной сервер: самый быстрый из отвечающих, сначала из той же подписки
 func (s *super) spare(main Server) bool {
+	if x, ok := spareOf(main); ok && !s.st.Fallback {
+		// у профиля есть свои запасные — сначала они
+		if m, err := pingAll([]Server{x}, 5*time.Second); err == nil && m[x.ID] > 0 && s.fallbackEnabled() {
+			x.Name += " (запасные)"
+			s.srv, s.st.Fallback, s.st.Main = x, true, main.Name
+			logf("WARNING", "«%s»: основные серверы не отвечают — беру запасные этого профиля", main.Name)
+			s.set("connecting", "")
+			return true
+		}
+	}
 	st, err := loadStore()
 	if err != nil {
 		return false

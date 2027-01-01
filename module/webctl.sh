@@ -54,7 +54,7 @@
 # ============================================================================
 
 MODDIR="${0%/*}"
-[ -f "$MODDIR/service.sh" ] || MODDIR=/data/adb/modules/vpn-to-hotspot-usb
+[ -f "$MODDIR/service.sh" ] || MODDIR=/data/adb/modules/native-vpn
 PATH="$PATH:$MODDIR/bin"; export PATH   # curl: нет системного — свой из модуля
 
 FX_DIR=/data/adb/vpn_tether_fx   # OPERA_FX_DIR в lib/opera.sh
@@ -159,7 +159,7 @@ daemon_pid() {
     # pid-файл от упавшего демона: номер мог достаться чужому процессу, а
     # USR1 по умолчанию его завершает
     case "$(cat "/proc/$pid/cmdline" 2>/dev/null | tr '\0' ' ')" in
-        *vpn-to-hotspot-usb/service.sh*) echo "$pid" ;;
+        *native-vpn/service.sh*) echo "$pid" ;;
         # запущен руками по относительному пути: «service.sh» из каталога модуля
         *service.sh*) [ "$(ls -l "/proc/$pid/cwd" 2>/dev/null | awk '{print $NF}')" = "$MODDIR" ] && echo "$pid" ;;
     esac
@@ -295,7 +295,7 @@ case "$1" in
         # обхода. Импорт — в WebUI: файл -> форма -> «Применить»
         F=/storage/emulated/0/Download/vpn_tether_settings_$(date '+%Y%m%d_%H%M').conf
         {
-            echo "# VPN Tether — настройки, $(date '+%d.%m.%Y %H:%M')"
+            echo "# Native VPN — настройки, $(date '+%d.%m.%Y %H:%M')"
             sed -n 's/^version=/# модуль: /p' "$MODDIR/module.prop"
             echo "# Импорт: WebUI -> Сервис -> «Импорт настроек». Чего нет в файле — вернётся к умолчанию."
             sh "$MODDIR/webctl.sh" conf | awk '
@@ -429,7 +429,7 @@ case "$1" in
             echo 's#([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}#(MAC)#g'
         } >> "$Q"
         {
-            echo "=== VPN Tether — логи для разбора, $(date '+%d.%m.%Y %H:%M:%S')"
+            echo "=== Native VPN — логи для разбора, $(date '+%d.%m.%Y %H:%M:%S')"
             echo "адреса телефона, внешний, своего сервера, ключи DoH и MAC заменены метками"
             sed -n 's/^version=/модуль: /p' "$MODDIR/module.prop"
             echo "телефон: $(getprop ro.product.manufacturer) $(getprop ro.product.model), Android $(getprop ro.build.version.release), ядро $(uname -r)"
@@ -516,7 +516,7 @@ case "$1" in
         V=$(sed -n 's/^version=//p' "$MODDIR/module.prop"); T=$(date '+%d.%m.%Y %H:%M')
         if [ -n "$id" ] && su 2000 -c "am start -a android.intent.action.SEND -t text/plain -d '$U' \
                 --eu android.intent.extra.STREAM '$U' \
-                --es android.intent.extra.SUBJECT 'VPN Tether $V: логи от $T' \
+                --es android.intent.extra.SUBJECT 'Native VPN $V: логи от $T' \
                 -f 0x10000001" >/dev/null 2>&1; then
             echo "OK $F"
         else
@@ -524,14 +524,14 @@ case "$1" in
         fi
         ;;
     links)      # ссылки автора: links.txt из main на GitHub раз в 12 ч, иначе прежние; без них WebUI берёт вшитые
-        L=/data/local/tmp/vpn_tether_links
+        L=/data/local/tmp/vpn_tether_links2
         # идёт подбор или создание WARP — их правила ловят curl от root: берём прежний ответ, спросим в другой раз
         if ! zscan_busy && ! warpgen_busy && { [ ! -s "$L" ] || [ -n "$(find "$L" -maxdepth 0 -mmin +720 2>/dev/null)" ]; }; then
             CA=/apex/com.android.conscrypt/cacerts
             [ -d "$CA" ] || CA=/system/etc/security/cacerts
             # только known-ключи и адреса t.me / 4pda.to / github.com, без кавычек и пробелов
-            t=$(curl -s -m 6 --capath "$CA" https://raw.githubusercontent.com/JagKubarev/vpn-tethering-ultra/main/links.txt 2>/dev/null |
-                tr -d '\r' | grep -E '^(tg|chat|4pda|gh)=https://(t\.me|4pda\.to|github\.com)/[A-Za-z0-9_./?=+%&-]+$' | head -n 8)
+            t=$(curl -s -m 6 --capath "$CA" https://raw.githubusercontent.com/Mi-H1997/vpn-tethering-ultra/main/links.txt 2>/dev/null |
+                tr -d '\r' | grep -E '^(gh|orig|tg|chat|4pda)=https://(t\.me|4pda\.to|github\.com)/[A-Za-z0-9_./?=+%&-]+$' | head -n 8)
             if [ -n "$t" ]; then printf '%s\n' "$t" > "$L"; else touch "$L"; fi
         fi
         cat "$L" 2>/dev/null
@@ -569,7 +569,7 @@ case "$1" in
     update)     # есть ли версия новее: update.json из main (тот же, что у менеджера модулей) раз в 6 ч, иначе прежний ответ.
                 # Строка: «new vX.Y.Z <страница релиза>» или «none». Ничего не скачивает — только сообщает.
                 # update force (кнопка «Проверить» в «Сервисе») — спросить сейчас; не спросили — «fail» или «busy»
-        U=/data/local/tmp/vpn_tether_update
+        U=/data/local/tmp/vpn_tether_upd1   # имя новое: в прежнем файле лежит версия VPN Tethering Ultra, её номер больше
         # откуда сам модуль: у форка — его релизы, а не исходного проекта
         R=$(sed -n 's#^updateJson=https://raw\.githubusercontent\.com/\([A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*\)/.*#\1#p' "$MODDIR/module.prop" 2>/dev/null)
         [ -n "$R" ] || { echo none; exit 0; }
@@ -619,7 +619,7 @@ case "$1" in
         else echo none; fi
         ;;
     update-notes)   # что нового в версиях новее установленной (сохранил update): текст update-changelog.md, как есть
-        cat /data/local/tmp/vpn_tether_update.md 2>/dev/null
+        cat /data/local/tmp/vpn_tether_upd1.md 2>/dev/null
         ;;
     open)       # открыть ссылку автора в браузере: только https на t.me, 4pda.to и github.com
         case "$2" in

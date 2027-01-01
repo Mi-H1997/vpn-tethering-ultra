@@ -1,4 +1,4 @@
-// Приложение модуля VPN Tethering Ultra (KernelSU / Magisk / APatch): Kotlin, Jetpack Compose, CameraX и ZXing для QR.
+// Приложение модуля Native VPN (KernelSU / Magisk / APatch): Kotlin, Jetpack Compose, CameraX и ZXing для QR.
 // Сборка: gradle assembleRelease (Gradle 9.9.1, JDK 17+, Android SDK 37).
 import java.util.Properties
 
@@ -35,15 +35,15 @@ if (keyConfigured && !hasKey && releaseRequested)
     throw GradleException("Подпись: ключ задан не полностью (нет файла ключа, пароля или alias) — проверьте keystore.properties или секреты VT_KEYSTORE_*")
 
 android {
-    namespace = "io.github.jagkubarev.vpntether"
+    namespace = "io.fennec.nativevpn"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "io.github.jagkubarev.vpntether"
+        applicationId = "io.fennec.nativevpn"
         minSdk = 26          // Android 8.0 (MT6580 — 8.1)
         targetSdk = 35   // 36 требует своих отступов и «Назад» в окнах WebUI и входа
-        versionCode = 202
-        versionName = "2.0.2"
+        versionCode = 1
+        versionName = "1.0.0"
     }
 
     signingConfigs {
@@ -103,4 +103,4 @@ dependencies {
     implementation("com.google.zxing:core:3.5.4")
 }
 
-base.archivesName.set("VPN_Tether")
+base.archivesName.set("Native_VPN")

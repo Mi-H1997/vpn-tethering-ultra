@@ -2,7 +2,7 @@
 # стенд 16.11: имя в подделке и цели Google — адреса API YouTube, фронты www.youtube.com, i.ytimg.com.
 # www.google.com / storage.googleapis.com / контрактцентр.рф. Очередь 211, curl uid 1000, порты 47000–47999
 [ "$(id -u)" = 0 ] || { echo "не root"; exit 1; }
-M=/data/adb/modules/vpn-to-hotspot-usb; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
+M=/data/adb/modules/native-vpn; ZAPRET2_DIR=$M/zapret2; N=$M/bin/nfqws2-arm64; Q=211
 log() { :; }
 . $M/lib/zapret.sh
 O=/data/local/tmp/t31; rm -rf $O; mkdir -p $O; chmod 755 $O
