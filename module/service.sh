@@ -2249,7 +2249,7 @@ trap 'cleanup_on_exit' TERM INT
 # Прошлый лог не затираем: после ребута он — единственный след того, что
 # случилось (20.10 так потеряли "iif netd|wlan2")
 [ -s "$LOG_FILE" ] && mv -f "$LOG_FILE" "$LOG_FILE.prev" 2>/dev/null
-echo "=== Native VPN v1.0.0 Started $(date) ===" > "$LOG_FILE"
+echo "=== Native VPN v1.0.1 Started $(date) ===" > "$LOG_FILE"
 
 log "Daemon started with PID $$"
 # googlevideo.com напрямую — только через обход: до запуска nfqws DROP (YT_HOLD_MAX, снимает yt_hold_check)

@@ -237,6 +237,7 @@ private fun bestRuns(rows: List<List<String>>): List<StratRun> = rows.filter { i
 private fun PickPanel(onDone: () -> Unit) {
     var s by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var rows by remember { mutableStateOf<List<List<String>>>(emptyList()) }
+    var reach by remember { mutableStateOf<List<Triple<String, String, Boolean>>>(emptyList()) }
     var started by remember { mutableStateOf(0L) }
     val scope = rememberCoroutineScope()
     val st by Mod.status.collectAsState()
@@ -247,6 +248,7 @@ private fun PickPanel(onDone: () -> Unit) {
         val was = s["alive"]
         s = Mod.parse(Mod.ctl("zscan-status"))
         rows = Mod.ctl("zscan-results").lines().map { it.split('|') }.filter { it.size >= 6 }
+        reach = Mod.ctl("zscan-reach").lines().mapNotNull(::reachRow)
         if (was == "1" && s["alive"] == "0") onDone()
     }
     Every(1500) { poll() }
@@ -278,6 +280,15 @@ private fun PickPanel(onDone: () -> Unit) {
                         if (r.runs > 1) Text("Проверена ${r.runs} ${if (r.runs in 2..4) "раза" else "раз"}", style = ty.bodySmall, color = cs.onSurfaceVariant)
                     }
                     Text("${r.ok} из ${r.total}", style = ty.bodyMedium.merge(Digits), color = if (r.ok == r.total) LocalExtra.current.good else cs.onSurfaceVariant)
+                }
+            }
+            if (!running && reach.isNotEmpty()) {
+                Text("Что открывается без VPN", Modifier.padding(top = 16.dp), style = ty.titleSmall)
+                reach.forEach { (name, text, ok) ->
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Text(name, Modifier.weight(1f).padding(end = 12.dp), style = ty.bodyMedium)
+                        Text(text, style = ty.bodyMedium, color = if (ok) LocalExtra.current.good else cs.onSurfaceVariant)
+                    }
                 }
             }
             Row(Modifier.padding(top = 14.dp), Arrangement.spacedBy(10.dp)) {
@@ -340,6 +351,61 @@ private suspend fun siteTest(host: String): String {
     val a = open("direct")
     val b = open("zapret")
     return listOfNotNull(a?.let { "Без обхода: ${it.second}" }, b?.let { "С обходом: ${it.second}" }).joinToString("\n").ifEmpty { "Ошибка: модуль не ответил" }
+}
+
+/** Ступени доступности: ok, tcp — адрес молчит, tls — рвут по имени, data:КБ — встало посреди передачи. */
+private fun stageText(s: String): String = when {
+    s == "ok" -> "открывается"
+    s == "tcp" -> "адрес закрыт"
+    s == "tls" -> "обрывается при подключении"
+    s == "nohttp" || s == "proto" -> "подключается, но не отвечает"
+    s.startsWith("data") -> "встаёт на " + s.substringAfter(':', "?") + " КБ"
+    else -> "не проверено"
+}
+
+/** Строка zscan-reach «сайт|адрес|напрямую|через обход» -> имя, вывод, открылось ли без VPN. */
+internal fun reachRow(l: String): Triple<String, String, Boolean>? {
+    val f = l.trim().split('|')
+    if (f.size < 4) return null
+    val name = when {
+        f[0].endsWith(".web.telegram.org") -> "Telegram"
+        f[0].endsWith(".googlevideo.com") -> "Видео YouTube"
+        else -> f[0].removePrefix("www.")
+    }
+    return Triple(name, when {
+        f[2] == "ok" -> "напрямую"
+        f[3] == "ok" -> "через обход"
+        f[2] == "tcp" -> "только VPN: адрес закрыт"
+        f[3] == "-" -> "напрямую " + stageText(f[2])
+        else -> "с обходом " + stageText(f[3])
+    }, f[2] == "ok" || f[3] == "ok")
+}
+
+private fun tgMissing(dcs: String) = listOf("1", "2", "3", "4", "5") - dcs.split(',').toSet()
+internal fun tgServers(dcs: String) = tgMissing(dcs).let { if (it.isEmpty()) "работает" else "отвечают не все серверы, молчат " + it.joinToString(", ") }
+
+/** Telegram без VPN: адрес, TLS, ответ серверов, объём — как есть и с обходом. */
+suspend fun telegramTest(): String {
+    val out = Mod.ctlOwn("sitetest", "telegram", timeout = 90)
+    if (out.startsWith("ERR")) return "Ошибка: " + out.removePrefix("ERR ")
+    fun stage(k: String) = out.lines().firstOrNull { it.startsWith("$k ") }?.split(' ')?.let { f ->
+        val r = f.getOrElse(1) { "" }
+        (if (r == "ok" && tgMissing(f.getOrElse(4) { "" }).any { it == "2" || it == "4" }) "part" else r) to when (r) {
+            "ok" -> tgServers(f.getOrElse(4) { "" })
+            "data" -> stageText("data:" + ((f.getOrElse(3) { "0" }.toIntOrNull() ?: 0) / 1024))
+            else -> stageText(r)
+        }
+    }
+    val d = stage("direct") ?: return "Ошибка: модуль не ответил"
+    val z = stage("zapret")
+    val hint = when {
+        d.first == "ok" -> "Обход и VPN для Telegram не нужны."
+        z?.first == "ok" -> "Помогает обход."
+        d.first == "part" || z?.first == "part" -> "Часть серверов закрыта: у части аккаунтов нужен VPN или WARP."
+        d.first == "tcp" -> "Обход не поможет: включите VPN или WARP."
+        else -> "Попробуйте подбор стратегии, иначе нужен VPN или WARP."
+    }
+    return listOfNotNull("Напрямую: ${d.second}", z?.let { "С обходом: ${it.second}" }, hint).joinToString("\n")
 }
 
 @Composable

@@ -1270,6 +1270,11 @@ details.sect > summary:active { background: var(--input); }
       <div class="s">Приложения Telegram телефона и раздачи ходят к серверам через WebSocket веб-версии (kwsN.web.telegram.org) — без VPN и WARP, если оператор этот адрес не закрыл (чаще открыт на домашнем Wi-Fi). На каждой сети модуль сначала проверяет, какие ДЦ отвечают; не отвечают — Telegram идёт как раньше. Только когда VPN выключен, звонков нет.</div></div>
     <label class="sw"><input type="checkbox" data-key="TG_WS"><span></span></label>
   </div>
+  <div class="row wrap">
+    <div class="txt"><div class="t">Проверить Telegram</div>
+      <div class="s" id="tgRes">Мимо VPN: сначала напрямую, потом с обходом. До 40 секунд.</div></div>
+    <button class="btn small" id="tgBtn">Проверить</button>
+  </div>
   <div class="row col">
     <div class="txt"><div class="t">Раздача через строгий VPN-клиент</div>
       <div class="s">Некоторые VPN-клиенты (Connect, Incy) пропускают только приложения телефона, а соединения ноутбука сбрасывают: DNS есть, сайты не открываются. Тогда модуль сам открывает эти соединения с телефона — строго через VPN. Звонки и игры по UDP так не заработают.</div></div>
@@ -3483,13 +3488,13 @@ function fxQuota(t) {
     (+m[3] ? ', сброс ' + new Date(+m[3] * 1000).toLocaleDateString('ru', { day: 'numeric', month: 'long' }) : '') + '.';
 }
 const FX_WEB = HAS_KSU && typeof ksu.fxLogin === 'function';   // окно входа есть только в приложении Native VPN
-// нет окна входа: страница открыта в менеджере root или в приложении до 1.1.0 — мост у них одинаковый, судим по установленному
+// нет окна входа: страница открыта в менеджере root или в старом приложении — мост у них одинаковый, судим по установленному
 function fxNoWeb() {
   let v = 0;
   try { v = +(JSON.parse(ksu.getPackagesInfo('["io.fennec.nativevpn"]'))[0] || {}).versionCode || 0; } catch (e) { /* не узнать — как «нет приложения» */ }
   if (v >= 1) { toast('Вход — в приложении Native VPN: откройте модуль в нём'); return; }
   if (confirm((v ? 'Обновите приложение Native VPN.'
-    : 'Здесь страница входа Mozilla не откроется: нужно приложение Native VPN 1.1.0 или новее. Установите его, дайте ему root и войдите там.') +
+    : 'Здесь страница входа Mozilla не откроется: нужно приложение Native VPN. Установите его, дайте ему root и войдите там.') +
     ' Открыть страницу загрузки? Нужен файл VPN_Tether_….apk.')) openLink('https://github.com/Mi-H1997/vpn-tethering-ultra/releases/latest');
 }
 // флажок в списках стран: две буквы кода -> знаки флага; в подписях (optText) — название без него
@@ -3602,7 +3607,7 @@ async function fxStatus() {
   const qt = FX_SESS === 'yes' ? fxQuota((r.out || '').trim().replace(/^OK yes ?/, '')) : '';
   FX_QT = qt;
   $('#operaQuota').textContent = qt; $('#operaQuota').hidden = !qt;   // и на плитке с выключателем
-  $('#fxSess').textContent = FX_SESS === 'yes' ? 'Вход выполнен. ' + (qt || (CUR.OPERA_ENABLE === '1' ? 'Не подключается — посмотрите причину на плитке вверху.' : 'Firefox VPN можно включить.')) : FX_WEB ? 'Входа нет. Нажмите «Войти»: откроется страница Mozilla.' : 'Входа нет. Войти прямо с телефона можно в приложении Native VPN 1.1.0 и новее, здесь — только файлом из Firefox на компьютере.';
+  $('#fxSess').textContent = FX_SESS === 'yes' ? 'Вход выполнен. ' + (qt || (CUR.OPERA_ENABLE === '1' ? 'Не подключается — посмотрите причину на плитке вверху.' : 'Firefox VPN можно включить.')) : FX_WEB ? 'Входа нет. Нажмите «Войти»: откроется страница Mozilla.' : 'Входа нет. Войти прямо с телефона можно в приложении Native VPN, здесь — только файлом из Firefox на компьютере.';
   $('#fxOut').hidden = FX_SESS !== 'yes';
   renderCountry();
   renderOpera(ST);
@@ -4398,7 +4403,7 @@ function stKind(o) {
 }
 // sitetest и ytspeed в webctl.sh берут одну очередь NFQUEUE 202 и одни правила
 // iptables — вместе они ломают друг другу замер, поэтому обе кнопки гасим разом
-const stLock = (on) => { $('#stBtn').disabled = $('#ytBtn').disabled = on; };
+const stLock = (on) => { $('#stBtn').disabled = $('#ytBtn').disabled = $('#tgBtn').disabled = on; };
 $('#stHost').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('#stBtn').disabled) $('#stBtn').click(); });
 $('#stBtn').addEventListener('click', async () => {
   const host = $('#stHost').value.trim();
@@ -4423,6 +4428,27 @@ $('#stBtn').addEventListener('click', async () => {
         : 'С этой стратегией не помогло. Можно подобрать сайту свою — остальные сайты останутся на прежней. Если не поможет ни одна — скорее всего, блок по IP, тут нужен VPN.') + '</div>' +
       (!dOk && !zOk ? '<button class="btn small mt8" id="stAlt" data-host="' + esc(host) + '">Подобрать для этого сайта</button>' : '');
     const sa = $('#stAlt'); if (sa) sa.addEventListener('click', () => { sa.disabled = true; zaltStart(sa.dataset.host); });
+  } finally { stLock(false); }
+});
+
+// Telegram: «direct|zapret <итог> <мс> <байт> <ДЦ>»
+$('#tgBtn').addEventListener('click', async () => {
+  const res = $('#tgRes');
+  stLock(true); res.textContent = 'Проверяю, до 40 секунд…';
+  try {
+    const out = (await ctlBg('sitetest telegram')).out.trim();
+    if (/^ERR/m.test(out)) { res.textContent = out.replace(/^[\s\S]*?ERR /, ''); return; }
+    const o = {};
+    out.split('\n').forEach((l) => { const f = l.trim().split(' '); o[f[0]] = f.slice(1); });
+    if (!o.direct) { res.textContent = 'Модуль не ответил, повторите'; return; }
+    const miss = (f) => ['1', '2', '3', '4', '5'].filter((x) => !(f[3] || '').split(',').includes(x));
+    // ДЦ 2 и 4 — почти все аккаунты: молчит один из них — это не «работает»
+    const st = (f) => !f ? '' : f[0] === 'ok' && miss(f).some((x) => x === '2' || x === '4') ? 'part' : f[0];
+    const line = (f) => f[0] === 'ok' ? (miss(f).length ? 'отвечают не все серверы, молчат ' + miss(f).join(', ') : 'работает') : reachText(f[0] === 'data' ? 'data:' + Math.floor(f[2] / 1024) : f[0]);
+    const d = st(o.direct), z = st(o.zapret);
+    res.innerHTML = ['Напрямую: ' + line(o.direct), o.zapret ? 'С обходом: ' + line(o.zapret) : '',
+      d === 'ok' ? 'Обход и VPN для Telegram не нужны.' : z === 'ok' ? 'Помогает обход.' : d === 'part' || z === 'part' ? 'Часть серверов закрыта: у части аккаунтов нужен VPN или WARP.' : d === 'tcp' ? 'Обход не поможет: включите VPN или WARP.'
+        : 'Попробуйте подбор стратегии, иначе нужен VPN или WARP.'].filter(Boolean).map(esc).join('<br>');
   } finally { stLock(false); }
 });
 
@@ -4612,11 +4638,22 @@ function scApiReport(text, busy) {
   const wasOpen = out.querySelector('details')?.open;
   out.innerHTML = esc(parts.join('\n')) + (detail.length ? '<details' + (wasOpen ? ' open' : '') + ' style="margin-top:6px"><summary>Подробно по запросам</summary><div style="white-space:pre-line">' + esc(detail.join('\n')) + '</div></details>' : '');
 }
+// доступность сайтов в конце подбора (zscan-reach): «сайт|адрес|напрямую|через обход»
+const REACH_T = { ok: 'открывается', tcp: 'адрес закрыт', tls: 'обрывается при подключении', nohttp: 'подключается, но не отвечает', proto: 'подключается, но не отвечает' };
+const reachText = (v) => REACH_T[v] || (/^data:/.test(v) ? 'встаёт на ' + v.slice(5) + ' КБ' : 'не проверено');
+function scReach(out) {
+  const rows = (out || '').split('\n').map((l) => l.trim().split('|')).filter((f) => f.length >= 4);
+  if (!rows.length) return '';
+  return '<div class="muted" style="font-size:13px;margin-top:10px">Что открывается без VPN</div>' + rows.map(([h, , d, z]) => {
+    const t = d === 'ok' ? 'напрямую' : z === 'ok' ? 'через обход' : d === 'tcp' ? 'только VPN: адрес закрыт' : z === '-' ? 'напрямую ' + reachText(d) : 'с обходом ' + reachText(z);
+    return '<div class="st-line"><span class="dot ' + (d === 'ok' ? 'green' : z === 'ok' ? 'amber' : 'red') + '"></span>' + esc(/\.googlevideo\.com$/.test(h) ? 'Видео YouTube' : h.replace(/^www\./, '')) + ': ' + esc(t) + '</div>';
+  }).join('');
+}
 async function scRefresh() {
   // зовут и таймер, и кнопки (старт/стоп): рисует только самый свежий вызов
   const n = ++scSeq;
   clearTimeout(scTimer);
-  const [st, rs, hs, api] = await Promise.all([ctl('zscan-status'), ctl('zscan-results'), ctl('zscan-hist'), ctl('zscan-api')]);
+  const [st, rs, hs, api, rc] = await Promise.all([ctl('zscan-status'), ctl('zscan-results'), ctl('zscan-hist'), ctl('zscan-api'), ctl('zscan-reach')]);
   if (n !== scSeq) return;
   const s = parseKV(st.out);
   const running = s.alive === '1';
@@ -4647,7 +4684,8 @@ async function scRefresh() {
   const sites = s.mode === 'sites';
   if (s.kind !== 'api' && blocked.length && !sites) prog += '<div class="muted" style="font-size:13px;margin-top:4px">Заблокировано без обхода: ' + esc(blocked.join(', ')) + '</div>';
   if (s.kind !== 'api' && sites) prog += '<div class="muted" style="font-size:13px;margin-top:4px">Стратегии для отдельных сайтов: итог — во вкладке «Обход», раздел «Сайты для обхода».</div>';
-  $('#scProg').innerHTML = prog;
+  if (!running && !starting && s.kind !== 'api') prog += scReach(rc.out);
+  $('#scProg').innerHTML = prog.replace(/kws2\.web\.telegram\.org/g, 'Telegram');
   SC_SUM = s.kind === 'check' ? '' : (s.state === 'running' || running) ? 'идёт подбор' + (+s.total ? ' · ' + s.done + ' из ' + s.total : '') : '';
   renderSums();
 
@@ -4675,7 +4713,7 @@ async function scRefresh() {
   const failText = (r) => {
     if (r.raw) return r.raw;
     return Object.keys(r.fail).sort((x, y) => r.fail[y].n - r.fail[x].n)
-      .map((k) => k + whyFail(r.fail[k].c, r.fail[k].b) + (r.runs > 1 ? ' ' + r.fail[k].n + ' из ' + r.runs : '')).join(', ');
+      .map((k) => k.replace('kws2.web.telegram.org', 'Telegram') + whyFail(r.fail[k].c, r.fail[k].b) + (r.runs > 1 ? ' ' + r.fail[k].n + ' из ' + r.runs : '')).join(', ');
   };
   const row = (r, i) => {
     const full = r.maxBrk === 0 && r.open === blocked.length && blocked.length > 0;
@@ -5064,6 +5102,8 @@ function mockExec(cmd) {
     'Uvvi2\tNFQWS_ARGS_CUSTOM=""\n' +
     'MartinBacker\tNFQWS_ARGS_CUSTOM="--filter-tcp=443 --hostlist-domains=googlevideo.com --new --filter-tcp=80,443 --ipset=$LISTS_DIR/ipset_cf_full.list --new --filter-tcp=443 --ipset=$LISTS_DIR/ipset.list"\n' };
   if (/^zscan-start /.test(a)) return { errno: 0, out: 'OK' };
+  if (a === 'zscan-reach') return { errno: 0, out: 'www.youtube.com|1.2.3.4|tls|ok\nkws2.web.telegram.org|149.154.167.220|ok|ok\nx.com|1.2.3.4|tcp|-\n' };
+  if (a === 'sitetest telegram') return { errno: 0, out: 'ip 149.154.167.220\ndirect tls 6003 0 -\nstrat vt_soft_crck\nzapret ok 412 34627 1,2,3,4,5\n' };
   if (a === 'zscan-stop') return { errno: 0, out: 'OK' };
   if (a === 'znet2') return { errno: 0, out: 'C mobile:25011|YOTA\nN mobile:25011|MartinBacker|YOTA|подбор: открыла 9 из 9|2026-11-13 18:00\nH mobile:25011|hardcorp74|2026-11-12 10:00|подбор\nH mobile:25011|MartinBacker|2026-11-13 18:00|подбор' };
   if (/^znet2-(set|del) /.test(a)) return { errno: 0, out: 'OK YOTA' };

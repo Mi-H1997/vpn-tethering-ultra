@@ -11,6 +11,7 @@
 //
 //	vttgws run   -listen 0.0.0.0:18090 [-front 149.154.167.220] [-v]
 //	vttgws probe [-front 149.154.167.220] [-dc 2,4]   — req_pq_multi через фронтенд, 0 = ответил каждый ДЦ
+//	vttgws check [-dev rmnet_data2] [-dc 1,2,3,4,5]   — где рвётся: адрес, TLS по имени, ответ ДЦ, объём (check.go)
 //	vttgws mtp   -to 149.154.167.51:443               — то же напрямую к адресу (проверка стенда через REDIRECT)
 //	vttgws relay -listen 0.0.0.0:18091 -dev tun0      — раздача через VPN, который режет чужие соединения (relay.go)
 //	vttgws cap   -dev rndis0,tun77,rmnet_data2 -sec 20 — захват для логов: где встало каждое соединение (cap_linux.go)
@@ -78,7 +79,7 @@ var (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp|relay|dnsq|cap [flags]")
+		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|check|mtp|relay|dnsq|cap [flags]")
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
@@ -128,6 +129,15 @@ func main() {
 		if !ok {
 			os.Exit(1)
 		}
+	case "check":
+		if *dev != "" {
+			dialCtl = bindDev(*dev)
+		}
+		r := checkRun(strings.Split(*dcs, ","), *timeout)
+		fmt.Println(r)
+		if !strings.HasPrefix(r, "ok ") {
+			os.Exit(1)
+		}
 	case "cap":
 		capRun(*dev, *clients, *sec)
 	case "dnsq":
@@ -152,7 +162,7 @@ func main() {
 		}
 		fmt.Printf("%s OK %d ms\n", *to, time.Since(t0).Milliseconds())
 	default:
-		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|mtp|relay|dnsq|cap [flags]")
+		fmt.Fprintln(os.Stderr, "usage: vttgws run|probe|check|mtp|relay|dnsq|cap [flags]")
 		os.Exit(2)
 	}
 }
@@ -507,8 +517,8 @@ func dialWS(dc int, media bool, timeout time.Duration) (*wsConn, error) {
 }
 
 func dialWSHost(host string, timeout time.Duration) (*wsConn, error) {
-	d := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
-	raw, err := d.Dial("tcp4", net.JoinHostPort(front, "443"))
+	d := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second, Control: dialCtl}
+	raw, err := d.Dial("tcp4", net.JoinHostPort(front, frontPort))
 	if err != nil {
 		return nil, fmt.Errorf("tcp: %w", err)
 	}

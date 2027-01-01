@@ -18,6 +18,8 @@
 # сертификаты) — после окончания всё снимается (trap).
 #
 # Результаты: $OUT.status (КЛЮЧ=значение) и $OUT.results:
+#   $OUT.reach — доступность в конце подбора: сайт|адрес|напрямую|через обход, где ok, tcp (адрес молчит),
+#   tls (рвут по имени), nohttp, data:КБ (встало на стольких КБ), «-» — не проверялось
 #   ok|всего|сломал|сред_мс|z2:стратегия|этап|подробности|мс_YouTube|мс_Discord
 # Стратегия — «z2:<имя файла>» из zapret2/strategies.
 # ============================================================================
@@ -60,6 +62,7 @@ SITES_ARG="$2"
 [ -n "$SITES" ] || [ "$MODE" = sites ] || SITES="www.youtube.com i.ytimg.com youtubei.googleapis.com discord.com gateway.discord.gg x.com www.facebook.com rutracker.org www.linkedin.com ya.ru www.google.com"
 # контрольные сайты без блокировок: по ним отличаем "заблокировано" от "нет связи"
 for _c in ya.ru www.google.com; do case " $SITES " in *" $_c "*) ;; *) SITES="$SITES $_c" ;; esac; done
+TGH=kws2.web.telegram.org   # Telegram в наборе: имя, под которым его видит ТСПУ
 CA=/apex/com.android.conscrypt/cacerts
 [ -d "$CA" ] || CA=/system/etc/security/cacerts
 # адрес через DoH. 1.1.1.1 в Android 8 не проходит проверку: корня SSL.com нет в
@@ -395,6 +398,7 @@ if [ "$MODE" = quic ]; then
     S_blocked=$(sed -n 's/^blocked=//p' "$OUT.status" 2>/dev/null)
 else
     : > "$OUT.results"
+    { [ "$MODE" = quick ] || [ "$MODE" = full ]; } && rm -f "$OUT.reach"
 fi
 st state=running stage="подготовка" msg=""
 
@@ -548,6 +552,36 @@ resolve 8 10
 for h in $SITES; do cat "$TMP/a.$h" 2>/dev/null; done | awk '!s[$1]++' > "$TMP/ips"
 rm -f "$TMP"/a.*
 [ -s "$TMP/ips" ] || { st state=error msg="не удалось узнать адреса сайтов"; exit 1; }
+
+# Ступени доступности (Native VPN 1.0.1): адрес -> TLS с именем сайта -> данные. Здесь — только адрес, без имени: TCP до порта 443.
+# Молчит адрес — блок по IP, никакая стратегия не поможет, и каждый прогон зря ждал бы его тайм-аут. Остальные
+# ступени — в конце подбора (reach_all): прямые запросы к закрытым именам запускали волну Google (см. «исходное состояние»)
+: > "$TMP/dead"
+REACH=0
+if [ "$MODE0" = quick ] || [ "$MODE0" = full ]; then
+    REACH=1
+    # Telegram: приложения ходят через WebSocket веб-версии (lib/tgws.sh) — обычный TLS с именем kwsN.web.telegram.org
+    case "$(uname -m)" in aarch64|arm64) TGB="$MODDIR/bin/vttgws-arm64" ;; *) TGB="$MODDIR/bin/vttgws-arm" ;; esac
+    if [ -z "$SITES_ARG" ] && [ -x "$TGB" ] && [ "$(sh "$MODDIR/service.sh" --get TG_WS 2>/dev/null)" = 1 ]; then
+        _tf=$(sh "$MODDIR/service.sh" --get TG_WS_FRONT 2>/dev/null)
+        echo "$TGH ${_tf:-149.154.167.220}" >> "$TMP/ips"
+    fi
+    st stage="проверяю, какие адреса отвечают"
+    tcp_one() { case "$(curl -s -o /dev/null -m 4 --interface "$WAN" -w '%{time_connect}' "http://$1:443/" 2>/dev/null)" in ''|0|0[.,]000000) return 1 ;; esac; return 0; }
+    _pids=""
+    while read -r h ip; do
+        case "$h" in ya.ru|www.google.com) continue ;; esac
+        # второй раз — один потерянный SYN ещё не блокировка
+        ( tcp_one "$ip" || tcp_one "$ip" || echo "$h $ip" > "$TMP/dead.$h" ) </dev/null &
+        _pids="$_pids $!"
+    done < "$TMP/ips"
+    [ -n "$_pids" ] && wait $_pids
+    cat "$TMP"/dead.* > "$TMP/dead" 2>/dev/null
+    if [ -s "$TMP/dead" ]; then
+        awk 'NR == FNR { d[$1] = 1; next } { if ($1 in d) next; print }' "$TMP/dead" "$TMP/ips" > "$TMP/ips.live" && mv -f "$TMP/ips.live" "$TMP/ips"
+        event "подбор: адрес не отвечает, стратегии не помогут: $(awk '{ printf "%s%s", (n++ ? ", " : ""), $1 }' "$TMP/dead")"
+    fi
+fi
 NS=$(wc -l < "$TMP/ips")
 
 # Большой ClientHello (постквантовый ключ, 2 TCP-сегмента) — как у Chrome и
@@ -602,6 +636,20 @@ test_sites() {
 # один сайт (в фоне, pid — в pids вызывающего): $TMP/r.$h — «ok время» или «x<rc> 0», $TMP/b.$h — большим ClientHello
 site_one() {
     local h="$1" ip="$2"
+    if [ "$h" = "$TGH" ]; then
+        (
+            r=$(tg_check "$ip")
+            set -- $r
+            # коды curl — их и показывает таблица подбора: 7 — адрес, 35 — TLS, 52 — нет ответа, 28 — встало
+            case "$1" in
+                ok) echo "ok $(awk -v m="$2" 'BEGIN { printf "%.3f", m / 1000 }')" ;;
+                tcp) echo "x7 0" ;; tls) echo "x35 0" ;; data) echo "x28 0" ;; *) echo "x52 0" ;;
+            esac > "$TMP/r.$h"
+            echo ok > "$TMP/b.$h"
+        ) </dev/null &
+        pids="$pids $!"
+        return
+    fi
         (
             r=$(curl -s -o /dev/null -m 6 --interface "$WAN" --capath "$CA" --resolve "$h:443:$ip" \
                 -w '%{http_code} %{time_total} %{time_appconnect}' "https://$h/" 2>/dev/null)
@@ -624,6 +672,45 @@ site_one() {
             ) &
             pids="$pids $!"
         fi
+}
+# Telegram: «итог мс байт ДЦ» (vttgws check), соединения — от группы сканера, как у curl здесь. Нужны оба ДЦ, 2 и 4: там
+# почти все аккаунты и медиа; ответил один — у части людей Telegram не работал бы, это не «открыт»
+tg_check() {   # адрес
+    local r
+    r=$("$TGB" check -dev "$WAN" -front "$1" -dc 2,4 -timeout 6s 2>/dev/null)
+    case "$r" in "ok "*" 2,4") ;; "ok "*) r="tls 0 0 -" ;; esac
+    echo "$r"
+}
+
+# Ступени для всех сайтов: reach_all <колонка> <параллельно> -> $TMP/q.<колонка>.<сайт>
+reach_one() {   # сайт адрес
+    local r rc
+    if [ "$1" = "$TGH" ]; then
+        r=$(tg_check "$2"); set -- $r
+        case "$1" in ok) echo "ok" ;; data) echo "data:$(($3 / 1024))" ;; proto) echo "nohttp" ;; tcp) echo "tcp" ;; *) echo "tls" ;; esac
+        return
+    fi
+    r=$(curl -s -o /dev/null -m 8 --interface "$WAN" --capath "$CA" --resolve "$1:443:$2" \
+        -w '%{http_code} %{size_download} %{time_appconnect}' "https://$1/" 2>/dev/null)
+    rc=$?
+    set -- $r
+    if [ "${1:-000}" = 000 ]; then
+        case "$3" in ''|0|0[.,]000000) echo tls ;; *) echo nohttp ;; esac
+    # ответ начался, а страница не дошла: ТСПУ замораживает соединение на 16–20 КБ. Больше 64 КБ — просто долгая страница
+    elif [ "$rc" != 0 ] && [ "${2:-0}" -lt 65536 ]; then echo "data:$((${2:-0} / 1024))"
+    else echo ok; fi
+}
+reach_all() {
+    local pids="" n=0 h ip
+    while read -r h ip; do
+        # повтор — только тем, кто ещё не открылся
+        [ "$(cat "$TMP/q.$1.$h" 2>/dev/null)" = ok ] && continue
+        ( reach_one "$h" "$ip" > "$TMP/q.$1.$h" ) </dev/null &
+        pids="$pids $!"; n=$((n + 1))
+        [ $((n % $2)) -eq 0 ] && { wait $pids; pids=""; }
+    done < "$TMP/ips"
+    [ -n "$pids" ] && wait $pids
+    return 0
 }
 # большой ClientHello не прошёл — сайт не открыт (только у тех, что открылись обычным: r.$h — ok)
 site_big() {
@@ -728,6 +815,11 @@ if [ "$MODE" = sites ] && [ -z "$SITES_ARG" ]; then
     fi
 fi
 [ -n "$BASE_OK" ] || { st state=error msg="через $WAN не открылся ни один сайт, даже без блокировок — нет интернета или сеть сменилась"; exit 1; }
+if [ -z "$BLOCKED" ] && [ -s "$TMP/dead" ]; then
+    awk '{ print $1 "|" $2 "|tcp|-" }' "$TMP/dead" > "$OUT.reach"
+    st state=done stage="готово" msg="сайты закрыты по адресу — стратегии не помогут, нужен VPN"
+    exit 0
+fi
 if [ -z "$BLOCKED" ]; then
     [ "$MODE" = check ] && wd_last "ничего не заблокировано"
     st state=done stage="готово" msg="ни один сайт из набора не заблокирован — подбирать нечего"
@@ -1308,20 +1400,37 @@ pick() {
     }' "$OUT.results"
 }
 BEST=$(pick)
-# Хотя бы половина прогонов открыла всё (v1.0.0; не все: часть стратегий ломает сайты сама): закрытые сайты подбор напрямую не спрашивает (от таких запросов
-# на YOTA начинались волны Google), а считает закрытыми, и там, где их не закрывают, максимум был бы у любой стратегии. Спрашиваем без обхода два
-# сайта не из Google. Открылись оба — сравнивать нечего: ничего не запоминаем и так и говорим
+# Итог по каждому сайту: через лучшую стратегию и напрямую, до данных. Напрямую — последним: закрытые имена в открытом
+# виде могут запустить волну Google (06.11), но подбор к этому времени закончен
+if [ "$REACH" = 1 ]; then
+    _b="${BEST#*"|"}"; [ -n "$_b" ] || _b="$CUR"
+    st stage="проверяю сайты через обход"
+    nq_up "$_b"
+    if [ -n "$NQPID" ] && kill -0 "$NQPID" 2>/dev/null; then
+        reach_all z 16
+        # стратегия с circular открывает и со 2-й–3-й попытки (см. test_sites)
+        [ "$NQ_CIRC" = 1 ] && { reach_all z 16; reach_all z 16; }
+        kill "$NQPID" 2>/dev/null; wait "$NQPID" 2>/dev/null
+    fi
+    NQPID=""
+    st stage="проверяю сайты напрямую"
+    # без правил очереди — пакеты идут как у телефона без обхода
+    $IPT -t mangle -D POSTROUTING $RULE 2>/dev/null
+    $IPT -t mangle -D POSTROUTING $RULE_RAMP 2>/dev/null
+    reach_all d 4
+    {
+        while read -r h ip; do echo "$h|$ip|$(cat "$TMP/q.d.$h" 2>/dev/null || echo -)|$(cat "$TMP/q.z.$h" 2>/dev/null || echo -)"; done < "$TMP/ips"
+        awk '{ print $1 "|" $2 "|tcp|-" }' "$TMP/dead"
+    } > "$OUT.reach.tmp" && mv -f "$OUT.reach.tmp" "$OUT.reach"
+fi
+# Хотя бы половина прогонов открыла всё (не все: часть стратегий ломает сайты сама), и напрямую открылись все сайты набора —
+# сравнивать нечего: максимум был бы у любой стратегии (v1.0.0). Ничего не запоминаем и так и говорим
 OPEN_DIRECT=0
 if [ -z "$SITES_ARG" ] && [ "$MODE0" != check ] && [ -s "$OUT.results" ] && \
    awk -F'|' '$7 !~ /^nfqws: / { n++; if ($1 == $2) f++ } END { exit !(n >= 3 && f * 2 >= n) }' "$OUT.results"; then
-    st stage="проверяю, закрыты ли сайты вообще"
-    grep -E '^(rutracker\.org|discord\.com|www\.linkedin\.com) ' "$TMP/ips" | head -n 2 > "$TMP/ips.od"
     _n=0
-    while read -r h ip; do
-        _c=$(curl -s -o /dev/null -m 6 --interface "$WAN" --capath "$CA" --resolve "$h:443:$ip" -w '%{http_code}' "https://$h/" </dev/null 2>/dev/null)
-        [ -n "$_c" ] && [ "$_c" != 000 ] && _n=$((_n + 1))
-    done < "$TMP/ips.od"
-    [ "$_n" = 2 ] && OPEN_DIRECT=1
+    while read -r h ip; do [ "$(cat "$TMP/q.d.$h" 2>/dev/null)" = ok ] || _n=$((_n + 1)); done < "$TMP/ips"
+    [ "$_n" = 0 ] && OPEN_DIRECT=1
 fi
 if [ "$OPEN_DIRECT" = 1 ]; then
     MSG="здесь сайты открываются и без обхода — сравнивать стратегии не на чем, оставил прежнюю"
@@ -1372,6 +1481,7 @@ if [ "$WD" = 1 ]; then
     event "автопроверка: подбор — ${MSG:-готово}"
     case "$MSG" in лучшая*) wd_last "починил: подбор" ;; *) wd_last "не починил: ${MSG:-нет стратегии}" ;; esac
 else
+    [ -s "$TMP/dead" ] && MSG="${MSG:-готово}; закрыты по адресу, нужен VPN: $(awk -v t="$TGH" '{ printf "%s%s", (n++ ? ", " : ""), ($1 == t ? "Telegram" : $1) }' "$TMP/dead")"
     event "подбор ($MODE): ${MSG:-готово}"
 fi
 S_state=done

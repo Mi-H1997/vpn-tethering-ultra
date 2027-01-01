@@ -158,6 +158,7 @@ fun TelegramPage(back: () -> Unit) {
             Line()
             TextRow("TG_WS_FRONT", "Адрес веб-версии", "Меняйте, только если оператор закрыл этот.", "149.154.167.220", conf["TG_WS"] == "1")
         }
+        Group { ActionRow("Проверить Telegram", "Мимо VPN: сначала напрямую, потом с обходом.", "Проверить") { telegramTest() } }
         Group("Если не помогло") {
             SwitchRow("WARP_TELEGRAM", "Telegram через WARP", "Действует, когда включён WARP.", conf["WARP_ENABLE"] == "1")
             Line()

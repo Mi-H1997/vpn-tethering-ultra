@@ -614,7 +614,9 @@ case "$1" in
         c=""; v=""; z=""; read -r c v z < "$U" 2>/dev/null
         case "$c$cur" in ''|*[!0-9]*) echo none; exit 0 ;; esac
         if [ "$c" -gt "$cur" ]; then
-            echo "new $v https://github.com/$R/releases/tag/$v"
+            # тег — из адреса zip: он не всегда равен версии
+            t=${z#*/releases/download/}; t=${t%%/*}
+            echo "new $v https://github.com/$R/releases/tag/${t:-$v}"
             [ -n "$z" ] && echo "zip $z"
         else echo none; fi
         ;;
@@ -885,7 +887,7 @@ case "$1" in
         if zscan_busy; then echo "ERR подбор уже идёт"; exit 1; fi
         # проверка QUIC своей таблицы не даёт — таблица подбора остаётся
         [ "$mode" = api ] && rm -f "$ZSCAN.api.status" "$ZSCAN.api.results"
-        [ "$mode" = quic ] || [ "$mode" = api ] || rm -f "$ZSCAN.status" "$ZSCAN.results"
+        [ "$mode" = quic ] || [ "$mode" = api ] || rm -f "$ZSCAN.status" "$ZSCAN.results" "$ZSCAN.reach"
         # отдельная сессия: страница может закрыться, подбор продолжится
         setsid sh "$MODDIR/zapret/scan.sh" "$mode" "${sites# }" </dev/null >/dev/null 2>&1 &
         # ждём, пока сканер реально стартует (pid + статус), иначе первый
@@ -911,6 +913,9 @@ case "$1" in
     zscan-results)
         cat "$ZSCAN.results" 2>/dev/null
         : ;;
+    zscan-reach)   # итог подбора по сайтам: сайт|адрес|напрямую|через обход (zapret/scan.sh reach_all)
+        cat "$ZSCAN.reach" 2>/dev/null
+        : ;;
     zscan-hist)
         # история подборов текущей сети (zapret/scan.sh hist_save): epoch|стратегия|открыла|сайтов|поломок|мс|не открылись
         k=$(sed -n 's/^net_key=//p' "$STATUS_FILE" 2>/dev/null | head -n 1)
@@ -925,7 +930,8 @@ case "$1" in
             "$MODDIR"/zapret2/strategies/*.conf 2>/dev/null ;;
 
     sitetest)
-        # Открывается ли сайт мимо VPN: без обхода и с текущей стратегией.
+        # Открывается ли сайт мимо VPN: без обхода и с текущей стратегией. «telegram» — веб-адреса Telegram (vttgws check),
+        # строки «direct|zapret <ok|tcp|tls|proto|data> <мс> <байт> <ДЦ>»
         zscan_busy && { echo "ERR идёт подбор или проверка обхода — повторите, когда закончится"; exit 1; }
         warpgen_busy && { echo "ERR идёт создание конфига WARP — повторите через минуту"; exit 1; }
         h=$(printf '%s' "$2" | tr 'A-Z' 'a-z')
@@ -961,13 +967,18 @@ case "$1" in
         iptables -w 2 -t mangle -I OUTPUT 1 $RULE_MK 2>/dev/null
         iptables -w 2 -t mangle -I VPN_ZAPRET 1 -m connmark --mark 0x08000000/0x08000000 -j RETURN 2>/dev/null
         # адрес — через DoH (обычный DNS мимо VPN оператор может подменить)
-        ip=$(doh_ip "$h" 6)
+        if [ "$h" = telegram ]; then
+            case "$(uname -m)" in aarch64|arm64) tgb="$MODDIR/bin/vttgws-arm64" ;; *) tgb="$MODDIR/bin/vttgws-arm" ;; esac
+            [ -x "$tgb" ] || { echo "ERR нет vttgws"; exit 1; }
+            ip=$(sh "$MODDIR/service.sh" --get TG_WS_FRONT 2>/dev/null); ip=${ip:-149.154.167.220}
+        else ip=$(doh_ip "$h" 6); fi
         # запасной nslookup: только IPv4 — «Address 1: 2a06:…» давал «ip 2»
         [ -n "$ip" ] || ip=$("$BB" nslookup "$h" 1.1.1.1 2>/dev/null | sed -n '/^Name/,$p' | grep -oE 'Address( [0-9]+)?:[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | grep -vE '[[:space:]]198\.1[89]\.' | head -1 | awk '{print $NF}')
         case "$ip" in *.*.*.*) ;; *) echo "ERR не удалось узнать адрес $h"; exit 1 ;; esac
         # "код время rc байт" — байт нужны, чтобы увидеть обрыв после ~16 КБ
         one() {
             local o rc
+            [ "$h" = telegram ] && { "$tgb" check -dev "$wan" -front "$ip" -dc 1,2,3,4,5 -timeout 6s 2>/dev/null; return; }
             o=$(curl -s -o /dev/null -m 8 --interface "$wan" --capath "$CA" --resolve "$h:443:$ip" \
                 -w '%{http_code} %{time_total} %{size_download}' "https://$h/" 2>/dev/null)
             rc=$?

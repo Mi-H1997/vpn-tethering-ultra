@@ -1,5 +1,5 @@
-vttgws — свой код Native VPN (GPL-3.0, см. LICENSE модуля), без внешних зависимостей: Telegram через фронтенд (run, probe), ретранслятор раздачи (relay), проверка DNS VPN (dnsq) и захват пакетов для логов (cap).
+vttgws — свой код Native VPN (GPL-3.0, см. LICENSE модуля), без внешних зависимостей: Telegram через фронтенд (run, probe, check), ретранслятор раздачи (relay), проверка DNS VPN (dnsq) и захват пакетов для логов (cap).
 Протокол (obfuscated2, WebSocket /apiws на kwsN.web.telegram.org) — по tg-ws-proxy (Flowseal, MIT).
 Исходник и сборка — в репозитории: tools/vttgws/, tools/vttgws/build.sh (Go 1.26+, статически).
-sha256 vttgws-arm64 836e78b62e177d4ffa08bbc9658b74a1af1c4d2674102586f18de604ed2fb1d6
-sha256 vttgws-arm 1590e9f5fb94814de17f15ae1c331921e2128c9c0d76994efc12d1e169205a17
+sha256 vttgws-arm64 5122039c0956e60d7bb7d9b117605f610364bf76d04ea498fdb66ccf11a66526
+sha256 vttgws-arm f64e19e686246f1f09242590b69567de4bcbd3d1a9c49d3545e268b1449c6859
