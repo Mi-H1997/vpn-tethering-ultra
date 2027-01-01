@@ -25,7 +25,31 @@ const (
 	dnsMark  = 0x00800000 // DNS телефона: в туннель при любой метке netd
 	coreGID  = 3988       // группа ядра: мимо AdGuard (nat) и мимо обхода; метку на rmnet стирает qcom_qos_reset
 	tunMTU   = 9000
+	fakeNet  = "198.18.0.0/15" // Windows принимает (в отличие от 240.0.0.0/4)
+	defDNS   = "https://1.1.1.1/dns-query"
 )
+
+// Fake-IP: на запрос имени ядро сразу отдаёт условный адрес, имя уходит серверу вместе с соединением. Без этого перед каждым
+// новым сайтом — лишний круг до сервера и обратно за DNS. Настоящие адреса нужны, когда по ним делят трафик (российские сети
+// напрямую), когда через VPN только выбранные приложения (у телефона один кэш DNS на всех) и когда задан свой DNS
+func fakeOK(c Conf) bool {
+	return c.on("MYVPN_FAKEIP") && !c.on("MYVPN_RU") && (c["MYVPN_DNS"] == "" || c["MYVPN_DNS"] == defDNS) &&
+		!(c.on("MYVPN_PHONE") && c["MYVPN_APPS_MODE"] == "only")
+}
+
+// fakeRules — кому всё-таки настоящий адрес, остальным — условный
+func fakeRules() []any {
+	return []any{
+		// проверка сети Android идёт мимо VPN, по ней система выбирает Wi-Fi или мобильную; Windows ждёт точный адрес dns.msftncsi.com
+		obj{"domain": []string{"connectivitycheck.gstatic.com", "connectivitycheck.android.com", "www.google.com", "play.googleapis.com", "clients3.google.com",
+			"www.google.cn", "connect.rom.miui.com", "www.msftconnecttest.com"},
+			// VoWiFi оператора, локальные имена; имя без точки (wpad у Windows) должно получить «нет такого», иначе браузер ждёт
+			"domain_suffix": []string{"msftncsi.com", "3gppnetwork.org", "local", "lan", "home.arpa"},
+			"domain_regex":  []string{`^[^.]+$`, `^wpad\.`, `(^|\.)stun[0-9]*\.`}, "server": "remote"},
+		// срок короткий: VPN выключили — условные адреса быстро забываются
+		obj{"query_type": []string{"A", "AAAA", "HTTPS", "SVCB"}, "server": "fake", "rewrite_ttl": 10},
+	}
+}
 
 // корни Mozilla из самого ядра: /etc/ssl на Android нет, а в Android 8 нет части нынешних корней
 var certStore = obj{"store": "mozilla"}
@@ -110,6 +134,13 @@ func mainConfig(s Server, c Conf, boot string, v6 bool) obj {
 		rules = append(rules, obj{"action": "sniff", "timeout": "300ms"})
 	}
 	rules = append(rules, obj{"port": 53, "action": "hijack-dns"}, obj{"ip_is_private": true, "outbound": "direct"})
+	fake := fakeOK(c)
+	if fake && c.on("MYVPN_PHONE") {
+		// приложения «мимо VPN» берут адреса из того же кэша DNS: соединение с условным адресом попадает сюда — выпускаем напрямую
+		if u := uniqInts(appUIDs(c["MYVPN_APPS"])); len(u) > 0 {
+			rules = append(rules, obj{"user_id": u, "outbound": "direct"})
+		}
+	}
 	if c.on("MYVPN_RU") {
 		ru := []string{".ru", ".su", ".xn--p1ai"}
 		dnsRules = append(dnsRules, obj{"domain_suffix": ru, "server": "boot"})
@@ -128,20 +159,31 @@ func mainConfig(s Server, c Conf, boot string, v6 bool) obj {
 		outs = append(outs, o)
 	}
 	outs = append(outs, obj{"type": "direct", "tag": "direct"})
-	remote := "https://1.1.1.1/dns-query"
+	remote := defDNS
 	if f := strings.Fields(c["MYVPN_DNS"]); len(f) > 0 {
 		remote = f[0]
 	}
-	return obj{
+	servers := []any{dnsServer(remote, "remote", "proxy"), dnsServer(boot, "boot", "")}
+	cfg := obj{
 		"certificate": certStore,
 		"log":         obj{"level": logLevel(c), "timestamp": false},
-		"dns": obj{"servers": []any{dnsServer(remote, "remote", "proxy"), dnsServer(boot, "boot", "")}, "rules": dnsRules,
+		"dns": obj{"servers": servers, "rules": dnsRules,
 			// только IPv4: у большинства серверов IPv6 нет, и приложения ждали бы его до тайм-аута
-			"final": "remote", "strategy": "ipv4_only"},
+			"final": "remote", "strategy": "ipv4_only",
+			// срок записи вышел — отвечаем прежним адресом сразу, новый узнаём в фоне
+			"optimistic": obj{"enabled": true, "timeout": "6h"}},
 		"inbounds":  []any{obj{"type": "tun", "tag": "tun", "interface_name": tunIf, "address": addr, "mtu": tunMTU, "auto_route": false, "stack": "mixed"}},
 		"outbounds": outs,
 		"route":     route,
 	}
+	if fake {
+		d := cfg["dns"].(obj)
+		d["servers"] = append(servers, obj{"type": "fakeip", "tag": "fake", "inet4_range": fakeNet})
+		d["rules"] = append(dnsRules, fakeRules()...)
+		// ядро перезапускается при смене сети и сервера, а у клиентов адреса остаются — таблица переживает перезапуск
+		cfg["experimental"] = obj{"cache_file": obj{"enabled": true, "path": filepath.Join(dataDir, "fakeip.db"), "store_fakeip": true}}
+	}
+	return cfg
 }
 
 // ruSet — сети России (warp/ru-ipv4.rules, формат iptables-restore) в наборе правил sing-box; пересобирается, когда список новее

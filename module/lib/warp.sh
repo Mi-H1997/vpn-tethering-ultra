@@ -269,7 +269,7 @@ warp_fx_ready() {   # 0 — vtfox подключён; 1 — ждём или не
         else
         e=$(sed -n 's/^[[:space:]]*Endpoint[[:space:]]*=[[:space:]]*//p' "$WARP_DIR/$WARP_CHAIN.conf" | head -1 | tr -d ' \r')
         h=${e%:*}; p=${e##*:}
-        case "$h" in *[!0-9.]*) h=$(ping -c 1 -W 2 "$h" 2>/dev/null | sed -n '1s/^PING [^(]*(\([0-9.]*\)).*/\1/p') ;; esac
+        case "$h" in *[!0-9.]*) h=$(host_ip4 "$h") ;; esac
         _ip4_valid "$h" || { warp_fx_fail "адрес сервера не найден ($e)" 60; return 1; }
         case "$p" in ''|*[!0-9]*) warp_fx_fail "нет порта в Endpoint" 60; return 1 ;; esac
         fi
@@ -3252,7 +3252,7 @@ warp_chain_up() {
     ep=$(sed -n 's/^[[:space:]]*Endpoint[[:space:]]*=[[:space:]]*//p' "$f" | head -1 | tr -d ' \r')
     host=${ep%:*}; port=${ep##*:}
     # имя — в адрес заранее: правила ставятся на адрес, а awg резолвил бы сам (и мог получить другой)
-    case "$host" in *[!0-9.]*) host=$(ping -c 1 -W 2 "$host" 2>/dev/null | sed -n '1s/^PING [^(]*(\([0-9.]*\)).*/\1/p') ;; esac
+    case "$host" in *[!0-9.]*) host=$(host_ip4 "$host") ;; esac
     case "$host" in [0-9]*.[0-9]*.[0-9]*.[0-9]*) ;; *) warp_chain_fail "адрес сервера не IPv4 ($ep)"; return 1 ;; esac
     case "$port" in ''|*[!0-9]*) warp_chain_fail "нет порта в Endpoint"; return 1 ;; esac
     WARP_CH_EP="$host"

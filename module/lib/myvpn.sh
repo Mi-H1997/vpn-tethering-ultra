@@ -41,6 +41,19 @@ myvpn_start() {
     [ -d "/sys/class/net/$MYVPN_TUN" ] || [ ! -s "$MYVPN_STORE" ] || log "WARNING: свой VPN включён, но туннель не появился за 3 с — подробности в журнале VPN"
 }
 
+# Имя -> IPv4. Свой VPN отвечает условными адресами 198.18.0.0/15, они годны только внутри туннеля: для правил и чужих
+# ядер (WARP, свой сервер) — настоящий, через DoH
+host_ip4() {
+    local a ca=/apex/com.android.conscrypt/cacerts
+    a=$(ping -c 1 -W 2 "$1" 2>/dev/null | sed -n '1s/^PING [^(]*(\([0-9.]*\)).*/\1/p')
+    case "$a" in 198.18.*|198.19.*)
+        [ -d "$ca" ] || ca=/system/etc/security/cacerts
+        a=$("$CURL_BIN" -s -m 5 --capath "$ca" -H 'accept: application/dns-json' "https://1.1.1.1/dns-query?name=$1&type=A" 2>/dev/null | \
+            grep -oE '"data":"[0-9.]+"' | head -1 | grep -oE '[0-9.]+') ;;
+    esac
+    echo "$a"
+}
+
 # Раз в ~30 с: убит вместе с ядром (нехватка памяти, kill) — поднять; раз в ~15 мин — обновление подписок
 myvpn_watch() {
     [ -n "$MYVPN_BIN" ] && [ -s "$MYVPN_STORE" ] || return 0

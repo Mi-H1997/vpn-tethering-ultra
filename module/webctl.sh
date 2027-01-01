@@ -963,7 +963,7 @@ case "$1" in
         # адрес — через DoH (обычный DNS мимо VPN оператор может подменить)
         ip=$(doh_ip "$h" 6)
         # запасной nslookup: только IPv4 — «Address 1: 2a06:…» давал «ip 2»
-        [ -n "$ip" ] || ip=$("$BB" nslookup "$h" 1.1.1.1 2>/dev/null | sed -n '/^Name/,$p' | grep -oE 'Address( [0-9]+)?:[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -1 | awk '{print $NF}')
+        [ -n "$ip" ] || ip=$("$BB" nslookup "$h" 1.1.1.1 2>/dev/null | sed -n '/^Name/,$p' | grep -oE 'Address( [0-9]+)?:[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | grep -vE '[[:space:]]198\.1[89]\.' | head -1 | awk '{print $NF}')
         case "$ip" in *.*.*.*) ;; *) echo "ERR не удалось узнать адрес $h"; exit 1 ;; esac
         # "код время rc байт" — байт нужны, чтобы увидеть обрыв после ~16 КБ
         one() {
@@ -1153,7 +1153,9 @@ case "$1" in
         asg() { su 0 -g $G -c "$1" 2>/dev/null; }
         NOG=0
         su 0 -g $G -c true 2>/dev/null || { NOG=1; asg() { sh -c "$1" 2>/dev/null; }; }
-        dcurl() { asg "$(command -v curl) -s --interface $wan --capath $CA $*"; }
+        # свой VPN отвечает на DNS условными адресами, а проверка идёт мимо него — имена узнаём сами
+        DU=""; [ -d /sys/class/net/tun77 ] && DU="--doh-url https://8.8.8.8/dns-query"
+        dcurl() { asg "$(command -v curl) -s $DU --interface $wan --capath $CA $*"; }
         doh_a() { dcurl "-m 6 -H 'accept: application/dns-json' 'https://dns.google/resolve?name=$1&type=A'" | grep -oE '"data":"[0-9.]+"' | grep -oE '[0-9.]+' | head -1; }
         # без -g root перехватывает DNS телефона (мимо — только серверы самого dnsproxy): на время
         # запроса открываем путь к серверу, иначе ответил бы dnsproxy и подмена не была бы видна

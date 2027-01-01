@@ -15,7 +15,12 @@ import (
 // apiAdd — включить API в настройках ядра; возвращает «порт пароль»
 func apiAdd(cfg obj) string {
 	port, secret := freePort(), randHex(16)
-	cfg["experimental"] = obj{"clash_api": obj{"external_controller": fmt.Sprintf("127.0.0.1:%d", port), "secret": secret}}
+	x, _ := cfg["experimental"].(obj) // там же — таблица fake-IP, её не затираем
+	if x == nil {
+		x = obj{}
+		cfg["experimental"] = x
+	}
+	x["clash_api"] = obj{"external_controller": fmt.Sprintf("127.0.0.1:%d", port), "secret": secret}
 	fwAPI(port)
 	return fmt.Sprintf("%d %s", port, secret)
 }

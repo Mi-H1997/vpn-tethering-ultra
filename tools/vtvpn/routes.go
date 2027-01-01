@@ -24,6 +24,9 @@ func ruleSet(c Conf, v6 bool) []string {
 		add(2, "to 172.31.77.0/30 "+tbl)
 	}
 	if c.on("MYVPN_PHONE") {
+		if !v6 && fakeOK(c) {
+			add(2, "to "+fakeNet+" "+tbl) // условные адреса живут только в туннеле — кто бы их ни получил
+		}
 		add(3, fmt.Sprintf("fwmark 0x%x/0x%x %s", dnsMark, dnsMark, tbl))
 		lan := lan4
 		if v6 {
