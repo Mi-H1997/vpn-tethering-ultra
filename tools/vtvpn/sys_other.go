@@ -7,6 +7,7 @@ package main
 import (
 	"net"
 	"syscall"
+	"time"
 )
 
 func lockFile(string) (func(), error)      { return func() {}, nil }
@@ -33,3 +34,11 @@ func findProc(func([]string) bool) []int   { return nil }
 func kill(int, syscall.Signal)             {}
 
 func coreRule6Clear() {}
+
+func bootTime() time.Duration       { return 0 }
+func coreSocks() ([]tcpSock, error) { return nil, nil }
+func destroySock(tcpSock) error     { return nil }
+
+func tuneSocks(int, map[uint32]keep) error { return nil }
+func watchScreen(chan<- bool)              {}
+func watchNet(chan<- struct{})             {}

@@ -3,6 +3,7 @@ package main
 import (
 	"net"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -35,6 +36,17 @@ func markSock(mark int) func(network, address string, c syscall.RawConn) error {
 			return err
 		}
 		return serr
+	}
+}
+
+// userTimeout — сколько ждать подтверждения отправленного (TCP_USER_TIMEOUT); без него Linux повторяет минут 15
+func userTimeout(d time.Duration, next func(network, address string, c syscall.RawConn) error) func(network, address string, c syscall.RawConn) error {
+	return func(network, address string, c syscall.RawConn) error {
+		_ = c.Control(func(fd uintptr) { _ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, 18, int(d.Milliseconds())) })
+		if next != nil {
+			return next(network, address, c)
+		}
+		return nil
 	}
 }
 

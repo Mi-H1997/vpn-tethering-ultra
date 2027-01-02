@@ -517,7 +517,8 @@ func dialWS(dc int, media bool, timeout time.Duration) (*wsConn, error) {
 }
 
 func dialWSHost(host string, timeout time.Duration) (*wsConn, error) {
-	d := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second, Control: dialCtl}
+	// оператор забыл соединение за время простоя — обрываем через 15 с: Telegram узнает и переподключится, а не будет ждать
+	d := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second, Control: userTimeout(15*time.Second, dialCtl)}
 	raw, err := d.Dial("tcp4", net.JoinHostPort(front, frontPort))
 	if err != nil {
 		return nil, fmt.Errorf("tcp: %w", err)

@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -22,6 +25,12 @@ func ruleSet(c Conf, v6 bool) []string {
 	add(1, "oif "+tunIf+" "+tbl)
 	if !v6 {
 		add(2, "to 172.31.77.0/30 "+tbl)
+	}
+	if c.on("MYVPN_TG") {
+		// Telegram — в туннель, даже когда приложение или весь телефон идут мимо VPN
+		for _, n := range tgNets(v6) {
+			add(4, "to "+n+" "+tbl)
+		}
 	}
 	if c.on("MYVPN_PHONE") {
 		if !v6 && fakeOK(c) {
@@ -53,6 +62,18 @@ func ruleSet(c Conf, v6 bool) []string {
 	}
 	r = append(r, "pref "+strconv.Itoa(prefEnd)+" nop")
 	return r
+}
+
+// tgNets — сети Telegram (warp/telegram.txt, список самого Telegram)
+func tgNets(v6 bool) []string {
+	b, _ := os.ReadFile(filepath.Join(modDir(), "warp", "telegram.txt"))
+	var out []string
+	for _, l := range strings.Fields(string(b)) {
+		if p, err := netip.ParsePrefix(l); err == nil && p.Addr().Is6() == v6 {
+			out = append(out, p.String())
+		}
+	}
+	return out
 }
 
 // uniqInts — у приложений с общим uid (sharedUserId) правило одно: второе такое же ядро отвергает («File exists»),

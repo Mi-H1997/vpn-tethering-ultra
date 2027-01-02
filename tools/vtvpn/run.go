@@ -59,6 +59,11 @@ func logf(level, format string, a ...any) {
 	}
 }
 
+// notef — важное, но не сбой: всегда в журнал VPN. NOTE латиницей: webctl.sh ищет такие строки, а toybox grep кириллицу не находит
+func notef(format string, a ...any) {
+	appendLine(pathLog(), fmt.Sprintf("[%s] NOTE: ", time.Now().Format("02.01 15:04:05"))+fmt.Sprintf(format, a...))
+}
+
 func appendLine(p, l string) {
 	if f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 		f.WriteString(l + "\n")
@@ -154,6 +159,7 @@ type super struct {
 	want       map[string][]string // ожидаемые правила отдельно для IPv4 и IPv6
 	wan        string
 	sig        chan os.Signal
+	net        chan struct{} // сеть могла смениться — проверить сейчас, а не через 5 с
 	stopped    bool
 }
 
@@ -234,6 +240,7 @@ func (s *super) startCore() error {
 	}()
 	go func() { cmd.Wait(); close(c.done) }()
 	s.c = c
+	corePid.Store(int64(cmd.Process.Pid))
 	// готово, когда ядро открыло tun: у постоянного устройства появляется несущая
 	for i := 0; i < 200; i++ {
 		if !c.alive() {
@@ -400,8 +407,37 @@ func (s *super) load() error {
 	return nil
 }
 
-// wait — пауза, которую прерывает сигнал; true — пора всё пересмотреть
-func (s *super) wait(d time.Duration) bool {
+// netEvents — события сети; Android меняет адрес и правила несколькими шагами, поэтому ждём, пока стихнут
+func (s *super) netEvents() {
+	raw := make(chan struct{}, 1)
+	go watchNet(raw)
+	for range raw {
+		for quiet := false; !quiet; {
+			select {
+			case <-raw:
+			case <-time.After(300 * time.Millisecond):
+				quiet = true
+			}
+		}
+		select {
+		case s.net <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// pause — обычная пауза между проверками, 5 с; смена сети её прерывает
+func (s *super) pause() bool {
+	if !loadConf().on("MYVPN_NETFAST") {
+		return s.wait(5 * time.Second)
+	}
+	return s.waitFor(5*time.Second, s.net)
+}
+
+func (s *super) wait(d time.Duration) bool { return s.waitFor(d, nil) }
+
+// waitFor — пауза, которую прерывает сигнал; true — пора всё пересмотреть
+func (s *super) waitFor(d time.Duration, kick <-chan struct{}) bool {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	var dead <-chan struct{}
@@ -416,6 +452,8 @@ func (s *super) wait(d time.Duration) bool {
 		}
 		return true
 	case <-dead:
+		return false
+	case <-kick:
 		return false
 	case <-t.C:
 		return false
@@ -442,13 +480,15 @@ func cmdRun() int {
 	for _, p := range findProc(func(a []string) bool { return len(a) > 3 && a[0] == coreBin() && a[1] == "run" }) {
 		kill(p, syscall.SIGKILL)
 	}
-	s := &super{sig: make(chan os.Signal, 4)}
+	s := &super{sig: make(chan os.Signal, 4), net: make(chan struct{}, 1)}
 	signal.Notify(s.sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	signal.Ignore(syscall.SIGPIPE)
 	if err := s.load(); err != nil {
 		s.fail(err)
 		return 1
 	}
+	go watchDead()
+	go s.netEvents()
 	for !s.stopped {
 		s.session()
 	}
@@ -521,7 +561,7 @@ func (s *super) session() {
 			}
 			if !directOK() {
 				s.set("nonet", "Нет интернета")
-				if s.wait(5 * time.Second) {
+				if s.pause() {
 					return
 				}
 				if s.check(1) {
@@ -561,7 +601,7 @@ func (s *super) session() {
 			}
 			continue
 		}
-		if s.wait(5 * time.Second) {
+		if s.pause() {
 			return
 		}
 		if !s.c.aliveNow() {

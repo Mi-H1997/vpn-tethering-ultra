@@ -97,7 +97,22 @@ func outbounds(s Server, tag, prefix, fragment string) []obj {
 			t["fragment"] = true
 		}
 	}
+	keepAlive(last)
 	return res
+}
+
+// keepAlive — проверка молчащих соединений с сервером. Сама sing-box начинает через 5 мин и ждёт по 75 с: оператор к тому
+// времени мог забыть соединение, а сообщения с сервера терялись бы. Чаще двух минут — лишняя работа модему
+func keepAlive(o obj) {
+	switch o["type"] {
+	case "hysteria2", "hysteria", "tuic": // там QUIC, он проверяет себя сам
+		return
+	}
+	for k, v := range map[string]string{"tcp_keep_alive": "2m", "tcp_keep_alive_interval": "20s"} {
+		if _, ok := o[k]; !ok {
+			o[k] = v
+		}
+	}
 }
 
 func dnsServer(u, tag, detour string) obj {
@@ -145,6 +160,12 @@ func mainConfig(s Server, c Conf, boot string, v6 bool) obj {
 		rules = append(rules, obj{"action": "sniff", "timeout": "300ms"})
 	}
 	rules = append(rules, obj{"port": 53, "action": "hijack-dns"}, obj{"ip_is_private": true, "outbound": "direct"})
+	if c.on("MYVPN_TG") {
+		// раньше «приложений мимо VPN» и российских сетей
+		if n := append(tgNets(false), tgNets(true)...); len(n) > 0 {
+			rules = append(rules, obj{"ip_cidr": n, "outbound": "proxy"})
+		}
+	}
 	fake := fakeOK(c)
 	if fake && c.on("MYVPN_PHONE") {
 		// приложения «мимо VPN» берут адреса из того же кэша DNS: соединение с условным адресом попадает сюда — выпускаем напрямую
@@ -180,7 +201,9 @@ func mainConfig(s Server, c Conf, boot string, v6 bool) obj {
 	for _, o := range outbounds(s, "proxy", "p-", c["MYVPN_FRAGMENT"]) {
 		outs = append(outs, o)
 	}
-	outs = append(outs, obj{"type": "direct", "tag": "direct"})
+	direct := obj{"type": "direct", "tag": "direct"}
+	keepAlive(direct)
+	outs = append(outs, direct)
 	remote := defDNS
 	if f := strings.Fields(c["MYVPN_DNS"]); len(f) > 0 {
 		remote = f[0]

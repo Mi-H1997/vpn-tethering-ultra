@@ -42,8 +42,8 @@ android {
         applicationId = "io.fennec.nativevpn"
         minSdk = 26          // Android 8.0 (MT6580 — 8.1)
         targetSdk = 35   // 36 требует своих отступов и «Назад» в окнах WebUI и входа
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
     }
 
     signingConfigs {

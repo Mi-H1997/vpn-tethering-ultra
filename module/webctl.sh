@@ -440,6 +440,8 @@ case "$1" in
             echo; echo "=== журнал модуля (последние 3000 строк)"; tail -n 3000 "$LOG_FILE" 2>/dev/null
             echo; echo "=== журнал прошлого запуска (последние 500 строк)"; tail -n 500 "$LOG_FILE.prev" 2>/dev/null
             echo; echo "=== свой VPN (последние 300 строк)"; tail -n 300 /data/local/tmp/vpn_tether_vpn.log 2>/dev/null
+            echo; echo "=== мёртвые соединения после простоя (последние 60)"
+            cat /data/local/tmp/vpn_tether_vpn.log.old /data/local/tmp/vpn_tether_vpn.log 2>/dev/null | grep 'NOTE:' | tail -n 60
             echo; echo "=== сторож и подбор (последние 100)"; tail -n 100 "$ZEVENTS" 2>/dev/null
             echo; echo "=== стратегии сетей"; cat "$ZNETS2" 2>/dev/null
             echo; echo "=== свои стратегии сайтов"; cat "$ZALT" 2>/dev/null
